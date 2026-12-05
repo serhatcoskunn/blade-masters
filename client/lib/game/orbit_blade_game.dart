@@ -1024,7 +1024,8 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
 
   void _renderAim(Canvas canvas) {
     final p = localPlayer;
-    if (p == null) return;
+    // Eliminated: no throw guide or return slot left on the ground
+    if (p == null || !p.alive) return;
     final spec = activeSpec;
     final inOrbit = p.bladeState == BladeCombatState.orbit;
     final angle = inOrbit ? p.bladeAngle : p.frozenAngle;

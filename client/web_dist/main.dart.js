@@ -84756,7 +84756,7 @@ l===$&&A.a()
 l.jf(a,n.b,n.c+12,m,0.55-j*0.01)
 q.h(0,n.d).jf(a,n.b,n.c-8+j,m,0.9)}},
 aeB(a){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e,d=this,c=d.bK
-if(c==null)return
+if(c==null||!c.p4)return
 s=d.a6
 r=c.ax===B.aB
 q=r?c.ay:c.dy

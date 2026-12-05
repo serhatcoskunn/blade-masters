@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../game/orbit_blade_game.dart';
 import '../models/game_models.dart';
+import 'fullscreen_button.dart';
 
 const _kOutline = Color(0xFF0B0F1A);
 const _kPanel = Color(0xCC101626);
@@ -49,6 +50,8 @@ class HudOverlay extends StatelessWidget {
                         _RoundIconButton(icon: Icons.close_rounded, color: const Color(0xFFE11D48), onTap: onLeaveMatch),
                         const SizedBox(height: 8),
                         _RoundIconButton(icon: Icons.tune_rounded, color: const Color(0xFF7C3AED), onTap: onToggleTuning),
+                        const SizedBox(height: 8),
+                        const FullscreenButton(),
                       ],
                     ),
                     const SizedBox(width: 8),

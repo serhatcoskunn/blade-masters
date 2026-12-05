@@ -1,4 +1,5 @@
 import 'package:flame/game.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'game/orbit_blade_game.dart';
@@ -12,6 +13,8 @@ import 'overlays/throw_button.dart';
 import 'overlays/tuning_drawer_overlay.dart';
 import 'overlays/virtual_joystick.dart';
 import 'services/storage_service.dart';
+import 'services/fullscreen.dart';
+import 'overlays/fullscreen_button.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -95,6 +98,8 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _startGame() async {
+    // Called from the Play tap, so the browser accepts the fullscreen request
+    if (kIsWeb) enterFullscreen();
     final nick = StorageService.getNickname();
     final bladeId = StorageService.getEquippedBlade();
     final mapId = StorageService.getSelectedMap();
@@ -167,6 +172,11 @@ class _GameScreenState extends State<GameScreen> {
                 game: _game!,
                 onClose: () => setState(() => _showShopModal = false),
               ),
+            const Positioned(
+              top: 12,
+              right: 12,
+              child: SafeArea(child: FullscreenButton(size: 44)),
+            ),
           ],
         ),
       );

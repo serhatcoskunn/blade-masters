@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 class MatchResultsOverlay extends StatelessWidget {
   final int rank;
@@ -43,7 +42,7 @@ class MatchResultsOverlay extends StatelessWidget {
             Text(
               isWinner ? '👑 ARENA ŞAMPİYONU!' : 'MAÇ BİTTİ',
               textAlign: TextAlign.center,
-              style: GoogleFonts.lilitaOne(
+              style: TextStyle(fontFamily: 'LilitaOne', 
                 fontSize: 26,
                 color: isWinner ? const Color(0xFFFACC15) : Colors.white,
                 shadows: _brawlShadows(),
@@ -86,7 +85,7 @@ class MatchResultsOverlay extends StatelessWidget {
                       alignment: Alignment.center,
                       child: Text(
                         'LOBİYE DÖN',
-                        style: GoogleFonts.lilitaOne(
+                        style: TextStyle(fontFamily: 'LilitaOne', 
                           color: Colors.white,
                           fontSize: 14,
                           shadows: _brawlShadows(),
@@ -114,7 +113,7 @@ class MatchResultsOverlay extends StatelessWidget {
                       alignment: Alignment.center,
                       child: Text(
                         'TEKRAR OYNA',
-                        style: GoogleFonts.lilitaOne(
+                        style: TextStyle(fontFamily: 'LilitaOne', 
                           color: Colors.white,
                           fontSize: 14,
                           shadows: _brawlShadows(),
@@ -137,7 +136,7 @@ class MatchResultsOverlay extends StatelessWidget {
       children: [
         Text(
           label,
-          style: GoogleFonts.nunito(
+          style: TextStyle(fontFamily: 'Nunito', 
             color: const Color(0xFF94A3B8),
             fontWeight: FontWeight.w800,
             fontSize: 13,
@@ -145,7 +144,7 @@ class MatchResultsOverlay extends StatelessWidget {
         ),
         Text(
           value,
-          style: GoogleFonts.lilitaOne(
+          style: TextStyle(fontFamily: 'LilitaOne', 
             color: valueColor,
             fontSize: 16,
             shadows: _brawlShadows(),

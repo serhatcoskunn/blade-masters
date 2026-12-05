@@ -37,7 +37,6 @@ dependencies:
   flame: ^1.38.2
   shared_preferences: ^2.5.6
   web_socket_channel: ^3.0.3
-  google_fonts: ^9.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -59,6 +58,19 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  fonts:
+    - family: LilitaOne
+      fonts:
+        - asset: assets/fonts/LilitaOne-Regular.ttf
+    - family: Nunito
+      fonts:
+        - asset: assets/fonts/Nunito-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Nunito-ExtraBold.ttf
+          weight: 800
+        - asset: assets/fonts/Nunito-Black.ttf
+          weight: 900
 
   # To add assets to your application, add an assets section, like this:
   # assets:

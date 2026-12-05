@@ -1,342 +1,397 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../game/orbit_blade_game.dart';
 import '../models/game_models.dart';
 
+const _kOutline = Color(0xFF0B0F1A);
+const _kPanel = Color(0xCC101626);
+
+const List<Shadow> kBrawlShadows = [
+  Shadow(offset: Offset(0, 2), color: _kOutline),
+  Shadow(offset: Offset(-1.2, -1.2), color: _kOutline),
+  Shadow(offset: Offset(1.2, -1.2), color: _kOutline),
+  Shadow(offset: Offset(-1.2, 1.2), color: _kOutline),
+  Shadow(offset: Offset(1.2, 1.2), color: _kOutline),
+];
+
+/// Compact in-game HUD laid out for a landscape phone: player card on the
+/// left, kill feed in the middle, ranking and menu buttons on the right.
 class HudOverlay extends StatelessWidget {
   final OrbitBladeGame game;
-  final VoidCallback onOpenMapModal;
-  final VoidCallback onOpenShopModal;
   final VoidCallback onToggleTuning;
   final VoidCallback onLeaveMatch;
 
   const HudOverlay({
     super.key,
     required this.game,
-    required this.onOpenMapModal,
-    required this.onOpenShopModal,
     required this.onToggleTuning,
     required this.onLeaveMatch,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Positioned(
-      top: 12,
-      left: 12,
-      right: 12,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          // Left Side: Player Status Box & Arena Leaderboard Box
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Player Box
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: const Color(0xE00F172A),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.black, width: 3),
-                  boxShadow: const [
-                    BoxShadow(color: Colors.black, offset: Offset(0, 5)),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    return Positioned.fill(
+      child: SafeArea(
+        minimum: const EdgeInsets.all(10),
+        child: Stack(
+          children: [
+            Align(alignment: Alignment.topLeft, child: RepaintBoundary(child: _PlayerCard(game: game))),
+            Align(alignment: Alignment.topCenter, child: RepaintBoundary(child: _CenterInfo(game: game))),
+            Align(
+              alignment: Alignment.topRight,
+              child: RepaintBoundary(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Stats Row
-                    Row(
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          'SEN',
-                          style: GoogleFonts.lilitaOne(
-                            fontSize: 17,
-                            color: const Color(0xFF38BDF8),
-                            shadows: _brawlShadows(),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        ValueListenableBuilder<int>(
-                          valueListenable: game.goldNotifier,
-                          builder: (context, gold, _) {
-                            return Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFACC15),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: Colors.black, width: 2.5),
-                                boxShadow: const [
-                                  BoxShadow(color: Colors.black, offset: Offset(0, 2)),
-                                ],
-                              ),
-                              child: Text(
-                                '$gold ALTIN',
-                                style: GoogleFonts.nunito(
-                                  color: Colors.black,
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        ValueListenableBuilder<int>(
-                          valueListenable: game.killsNotifier,
-                          builder: (context, kills, _) {
-                            return Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFB7185),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: Colors.black, width: 2.5),
-                                boxShadow: const [
-                                  BoxShadow(color: Colors.black, offset: Offset(0, 2)),
-                                ],
-                              ),
-                              child: Text(
-                                '$kills SKOR',
-                                style: GoogleFonts.nunito(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 12,
-                                  shadows: const [
-                                    Shadow(offset: Offset(0, 1.5), color: Colors.black),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                        _RoundIconButton(icon: Icons.close_rounded, color: const Color(0xFFE11D48), onTap: onLeaveMatch),
+                        const SizedBox(height: 8),
+                        _RoundIconButton(icon: Icons.tune_rounded, color: const Color(0xFF7C3AED), onTap: onToggleTuning),
                       ],
                     ),
-                    const SizedBox(height: 7),
-                    // HP Bar Outer
-                    Container(
-                      width: 195,
-                      height: 14,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0F172A),
-                        borderRadius: BorderRadius.circular(99),
-                        border: Border.all(color: Colors.black, width: 2.5),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(99),
-                        child: ValueListenableBuilder<double>(
-                          valueListenable: game.hpNotifier,
-                          builder: (context, ratio, _) {
-                            return Align(
-                              alignment: Alignment.centerLeft,
-                              child: FractionallySizedBox(
-                                widthFactor: ratio.clamp(0.0, 1.0),
-                                child: Container(
-                                  decoration: const BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [Color(0xFF4ADE80), Color(0xFF16A34A)],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    // Buffs Row
-                    ValueListenableBuilder<String>(
-                      valueListenable: game.buffsNotifier,
-                      builder: (context, buffs, _) {
-                        if (buffs.isEmpty) return const SizedBox.shrink();
-                        final buffItems = buffs.split(' • ');
-                        return Row(
-                          children: buffItems.map((b) {
-                            final isDmg = b.contains('HASAR');
-                            return Container(
-                              margin: const EdgeInsets.only(right: 6),
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: isDmg ? const Color(0xFFEF4444) : const Color(0xFF06B6D4),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: Colors.black, width: 2),
-                              ),
-                              child: Text(
-                                b,
-                                style: GoogleFonts.nunito(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 10,
-                                  shadows: const [
-                                    Shadow(offset: Offset(0, 1), color: Colors.black),
-                                  ],
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        );
-                      },
-                    ),
+                    const SizedBox(width: 8),
+                    _Leaderboard(game: game),
                   ],
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
-              const SizedBox(width: 10),
+BoxDecoration _panel([double radius = 14]) => BoxDecoration(
+      color: _kPanel,
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(color: _kOutline, width: 2.5),
+      boxShadow: const [BoxShadow(color: Color(0x99000000), offset: Offset(0, 3))],
+    );
 
-              // Arena Leaderboard Box
-              Container(
-                constraints: const BoxConstraints(minWidth: 170),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: const Color(0xE00F172A),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.black, width: 3),
-                  boxShadow: const [
-                    BoxShadow(color: Colors.black, offset: Offset(0, 5)),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'ARENA SIRALAMASI',
-                      style: GoogleFonts.lilitaOne(
-                        fontSize: 13,
-                        color: const Color(0xFFFACC15),
-                        shadows: _brawlShadows(),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    ValueListenableBuilder<List<LeaderboardEntry>>(
-                      valueListenable: game.leaderboardNotifier,
-                      builder: (context, entries, _) {
-                        return Column(
-                          children: entries.asMap().entries.map((entry) {
-                            final i = entry.key;
-                            final e = entry.value;
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 1.5),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    '#${i + 1} ${e.name}',
-                                    style: GoogleFonts.nunito(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      color: e.isMe ? const Color(0xFF38BDF8) : Colors.white,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Text(
-                                    '${e.kills}',
-                                    style: GoogleFonts.nunito(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w900,
-                                      color: e.isMe ? const Color(0xFF38BDF8) : Colors.white,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }).toList(),
-                        );
-                      },
-                    ),
-                  ],
-                ),
+class _PlayerCard extends StatelessWidget {
+  final OrbitBladeGame game;
+  const _PlayerCard({required this.game});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 7, 12, 8),
+      decoration: _panel(),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Avatar
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const RadialGradient(
+                center: Alignment(-0.3, -0.4),
+                colors: [Color(0xFFA5DAFF), Color(0xFF2F9BFF), Color(0xFF1557B8)],
               ),
-            ],
+              border: Border.all(color: _kOutline, width: 2.5),
+            ),
+            alignment: Alignment.center,
+            child: const Text('SEN', style: TextStyle(fontFamily: 'LilitaOne', fontSize: 12, color: Colors.white, shadows: kBrawlShadows)),
           ),
-
-          // Right Side: Brawl Buttons
-          Row(
+          const SizedBox(width: 9),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildBrawlButton('AYARLAR', onToggleTuning, BrawlBtnColor.purple),
-              const SizedBox(width: 8),
-              _buildBrawlButton(
-                'HARİTA: ${game.currentMap.name.split(' ')[0].toUpperCase()}',
-                onOpenMapModal,
-                BrawlBtnColor.green,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ValueListenableBuilder<int>(
+                    valueListenable: game.goldNotifier,
+                    builder: (_, gold, _) => _Chip(icon: Icons.monetization_on_rounded, text: '$gold', color: const Color(0xFFFACC15), dark: true),
+                  ),
+                  const SizedBox(width: 6),
+                  ValueListenableBuilder<int>(
+                    valueListenable: game.killsNotifier,
+                    builder: (_, kills, _) => _Chip(icon: Icons.local_fire_department_rounded, text: '$kills', color: const Color(0xFFFB7185)),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              _buildBrawlButton('BIÇAK MARKETİ', onOpenShopModal, BrawlBtnColor.yellow),
-              const SizedBox(width: 8),
-              _buildBrawlButton('AYRIL', onLeaveMatch, BrawlBtnColor.red),
+              const SizedBox(height: 6),
+              ValueListenableBuilder<double>(
+                valueListenable: game.hpNotifier,
+                builder: (_, ratio, _) => _HpBar(ratio: ratio),
+              ),
+              ValueListenableBuilder<String>(
+                valueListenable: game.buffsNotifier,
+                builder: (_, buffs, _) {
+                  if (buffs.isEmpty) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 5),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final b in buffs.split(' • '))
+                          Container(
+                            margin: const EdgeInsets.only(right: 5),
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: b.startsWith('2X') ? const Color(0xFFF97316) : const Color(0xFF0EA5E9),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(color: _kOutline, width: 2),
+                            ),
+                            child: Text(
+                              b,
+                              style: const TextStyle(fontFamily: 'Nunito', color: Colors.white, fontWeight: FontWeight.w900, fontSize: 10),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ],
           ),
         ],
       ),
     );
   }
+}
 
-  Widget _buildBrawlButton(String text, VoidCallback onTap, BrawlBtnColor btnColor) {
-    Gradient gradient;
-    if (btnColor == BrawlBtnColor.yellow) {
-      gradient = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color(0xFFFDE047), Color(0xFFF59E0B)],
-      );
-    } else if (btnColor == BrawlBtnColor.purple) {
-      gradient = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color(0xFFC084FC), Color(0xFF9333EA)],
-      );
-    } else if (btnColor == BrawlBtnColor.green) {
-      gradient = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color(0xFF4ADE80), Color(0xFF16A34A)],
-      );
-    } else {
-      gradient = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color(0xFFFB7185), Color(0xFFE11D48)],
-      );
-    }
+class _HpBar extends StatelessWidget {
+  final double ratio;
+  const _HpBar({required this.ratio});
 
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          gradient: gradient,
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: Colors.black, width: 3),
-          boxShadow: const [
-            BoxShadow(color: Colors.black, offset: Offset(0, 4)),
-          ],
-        ),
-        child: Text(
-          text,
-          style: GoogleFonts.lilitaOne(
-            color: Colors.white,
-            fontSize: 14,
-            shadows: _brawlShadows(),
+  @override
+  Widget build(BuildContext context) {
+    final r = ratio.clamp(0.0, 1.0);
+    final low = r < 0.3;
+    return Container(
+      width: 150,
+      height: 14,
+      decoration: BoxDecoration(
+        color: const Color(0xFF1F2937),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: _kOutline, width: 2.5),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(99),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: AnimatedFractionallySizedBox(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            widthFactor: r,
+            heightFactor: 1,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: low ? const [Color(0xFFFF7A7A), Color(0xFFDC2626)] : const [Color(0xFF6EE79A), Color(0xFF16A34A)],
+                ),
+              ),
+            ),
           ),
         ),
       ),
     );
   }
-
-  static const List<Shadow> _kBrawlShadows = [
-    Shadow(offset: Offset(0, 2), color: Colors.black),
-    Shadow(offset: Offset(-1.5, -1.5), color: Colors.black),
-    Shadow(offset: Offset(1.5, -1.5), color: Colors.black),
-    Shadow(offset: Offset(-1.5, 1.5), color: Colors.black),
-    Shadow(offset: Offset(1.5, 1.5), color: Colors.black),
-  ];
-
-  List<Shadow> _brawlShadows() => _kBrawlShadows;
 }
 
-enum BrawlBtnColor { yellow, purple, green, red }
+class _Chip extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Color color;
+  final bool dark;
+  const _Chip({required this.icon, required this.text, required this.color, this.dark = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = dark ? const Color(0xFF1F1300) : Colors.white;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 1, 9, 1),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: _kOutline, width: 2),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: fg),
+          const SizedBox(width: 3),
+          Text(text, style: TextStyle(fontFamily: 'Nunito', color: fg, fontWeight: FontWeight.w900, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+}
+
+class _CenterInfo extends StatelessWidget {
+  final OrbitBladeGame game;
+  const _CenterInfo({required this.game});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ValueListenableBuilder<String>(
+          valueListenable: game.connectionNotifier,
+          builder: (_, text, _) {
+            if (text.isEmpty) return const SizedBox.shrink();
+            final online = text.startsWith('ONLINE');
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+              decoration: BoxDecoration(color: const Color(0x99101626), borderRadius: BorderRadius.circular(99)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: online ? const Color(0xFF4ADE80) : const Color(0xFFFBBF24)),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(text, style: const TextStyle(fontFamily: 'Nunito', color: Color(0xFFE2E8F0), fontWeight: FontWeight.w800, fontSize: 10)),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+        ValueListenableBuilder<List<KillFeedEntry>>(
+          valueListenable: game.killFeedNotifier,
+          builder: (_, feed, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final e in feed)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: e.involvesMe ? const Color(0xD9B45309) : const Color(0xB3101626),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: _kOutline, width: 1.5),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(e.killer, style: _feedName(e.killer == 'SEN')),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6),
+                        child: Icon(Icons.flash_on_rounded, size: 13, color: Color(0xFFFDE047)),
+                      ),
+                      Text(e.victim, style: _feedName(e.victim == 'SEN')),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  static TextStyle _feedName(bool me) => TextStyle(
+        fontFamily: 'Nunito',
+        fontWeight: FontWeight.w900,
+        fontSize: 11,
+        color: me ? const Color(0xFF7DD3FC) : Colors.white,
+      );
+}
+
+class _Leaderboard extends StatelessWidget {
+  final OrbitBladeGame game;
+  const _Leaderboard({required this.game});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 150,
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 7),
+      decoration: _panel(),
+      child: ValueListenableBuilder<List<LeaderboardEntry>>(
+        valueListenable: game.leaderboardNotifier,
+        builder: (_, entries, _) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'SIRALAMA',
+              style: TextStyle(fontFamily: 'LilitaOne', fontSize: 12, color: Color(0xFFFACC15), shadows: kBrawlShadows),
+            ),
+            const SizedBox(height: 3),
+            for (int i = 0; i < entries.length; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 1),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 16,
+                      child: Text(
+                        '${i + 1}',
+                        style: TextStyle(
+                          fontFamily: 'LilitaOne',
+                          fontSize: 11,
+                          color: i == 0 ? const Color(0xFFFACC15) : const Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        entries[i].name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Nunito',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: entries[i].isMe ? const Color(0xFF7DD3FC) : Colors.white,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${entries[i].kills}',
+                      style: TextStyle(
+                        fontFamily: 'Nunito',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: entries[i].isMe ? const Color(0xFF7DD3FC) : Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RoundIconButton extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+  const _RoundIconButton({required this.icon, required this.color, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: color,
+          border: Border.all(color: _kOutline, width: 2.5),
+          boxShadow: const [BoxShadow(color: _kOutline, offset: Offset(0, 3))],
+        ),
+        child: Icon(icon, color: Colors.white, size: 22),
+      ),
+    );
+  }
+}

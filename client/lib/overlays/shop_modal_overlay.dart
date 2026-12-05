@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../game/orbit_blade_game.dart';
 import '../models/blade_catalog.dart';
 import '../services/storage_service.dart';
@@ -85,7 +84,7 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> {
                   children: [
                     Text(
                       'BIÇAK DÜKKANI',
-                      style: GoogleFonts.lilitaOne(
+                      style: TextStyle(fontFamily: 'LilitaOne', 
                         fontSize: 22,
                         color: const Color(0xFFFACC15),
                         shadows: _brawlShadows(),
@@ -104,7 +103,7 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> {
                       ),
                       child: Text(
                         '$_gold ALTIN',
-                        style: GoogleFonts.nunito(
+                        style: TextStyle(fontFamily: 'Nunito', 
                           color: Colors.black,
                           fontWeight: FontWeight.w900,
                           fontSize: 12,
@@ -127,7 +126,7 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> {
                     ),
                     child: Text(
                       'KAPAT',
-                      style: GoogleFonts.lilitaOne(
+                      style: TextStyle(fontFamily: 'LilitaOne', 
                         color: Colors.white,
                         fontSize: 14,
                         shadows: _brawlShadows(),
@@ -175,7 +174,7 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> {
                           children: [
                             Text(
                               blade.name,
-                              style: GoogleFonts.lilitaOne(
+                              style: TextStyle(fontFamily: 'LilitaOne', 
                                 color: blade.bladeColor,
                                 fontSize: 16,
                                 shadows: _brawlShadows(),
@@ -184,7 +183,7 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> {
                             const SizedBox(height: 4),
                             Text(
                               'Hasar: ${blade.damage.toInt()} • Menzil: ${blade.range.toInt()} • Dönüş: ${blade.orbitSpeed.toStringAsFixed(1)}',
-                              style: GoogleFonts.nunito(
+                              style: TextStyle(fontFamily: 'Nunito', 
                                 color: const Color(0xFFCBD5E1),
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -219,7 +218,7 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> {
                               isEquipped
                                   ? 'KUŞANILDI'
                                   : (isOwned ? 'KUŞAN' : '${blade.price} ALTIN AL'),
-                              style: GoogleFonts.lilitaOne(
+                              style: TextStyle(fontFamily: 'LilitaOne', 
                                 color: isEquipped ? Colors.black : Colors.white,
                                 fontSize: 13,
                                 shadows: isEquipped ? null : _brawlShadows(),

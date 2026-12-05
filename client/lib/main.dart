@@ -83,6 +83,8 @@ class _GameScreenState extends State<GameScreen> {
     game.matchTimeNotifier.dispose();
     game.bladeInOrbitNotifier.dispose();
     game.leaderboardNotifier.dispose();
+    game.killFeedNotifier.dispose();
+    game.connectionNotifier.dispose();
   }
 
   @override
@@ -183,39 +185,23 @@ class _GameScreenState extends State<GameScreen> {
           GameWidget(game: _game!),
 
           // 2. In-Game HUD
-          HudOverlay(
-            game: _game!,
-            onOpenMapModal: () => setState(() => _showMapModal = true),
-            onOpenShopModal: () => setState(() => _showShopModal = true),
-            onToggleTuning: () => setState(() => _showTuningDrawer = !_showTuningDrawer),
-            onLeaveMatch: _finishMatch,
-          ),
-
           // 3. Multi-Touch Floating Virtual Joystick (Left)
           VirtualJoystickOverlay(game: _game!),
 
           // 4. Large Action Throw Button (Right)
           ThrowButtonOverlay(game: _game!),
 
+          HudOverlay(
+            game: _game!,
+            onToggleTuning: () => setState(() => _showTuningDrawer = !_showTuningDrawer),
+            onLeaveMatch: _finishMatch,
+          ),
+
           // 5. Live Mechanics Tuning Drawer
           if (_showTuningDrawer)
             TuningDrawerOverlay(
               game: _game!,
               onClose: () => setState(() => _showTuningDrawer = false),
-            ),
-
-          // 6. Map Selection Modal
-          if (_showMapModal)
-            MapModalOverlay(
-              game: _game!,
-              onClose: () => setState(() => _showMapModal = false),
-            ),
-
-          // 7. Blade Shop & Armory Modal
-          if (_showShopModal)
-            ShopModalOverlay(
-              game: _game!,
-              onClose: () => setState(() => _showShopModal = false),
             ),
 
           // 8. Match Results Overlay

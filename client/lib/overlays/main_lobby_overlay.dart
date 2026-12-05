@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../models/blade_catalog.dart';
 import '../models/map_config.dart';
 import '../services/storage_service.dart';
@@ -91,7 +90,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                     Text(
                       'ORBITBRAWL ARENA',
                       textAlign: TextAlign.center,
-                      style: GoogleFonts.lilitaOne(
+                      style: TextStyle(fontFamily: 'LilitaOne', 
                         fontSize: 28,
                         color: const Color(0xFFFACC15),
                         shadows: _brawlShadows(),
@@ -101,7 +100,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                     Text(
                       'Brawl Stars Tarzı 2D Bıçak Arenası',
                       textAlign: TextAlign.center,
-                      style: GoogleFonts.nunito(
+                      style: TextStyle(fontFamily: 'Nunito', 
                         fontSize: 13,
                         color: const Color(0xFF94A3B8),
                         fontWeight: FontWeight.w800,
@@ -126,7 +125,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                     ),
                     child: Text(
                       '$_gold ALTIN',
-                      style: GoogleFonts.nunito(
+                      style: TextStyle(fontFamily: 'Nunito', 
                         color: Colors.black,
                         fontWeight: FontWeight.w900,
                         fontSize: 14,
@@ -140,7 +139,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                 // Nickname Field
                 Text(
                   'OYUNCU ADI',
-                  style: GoogleFonts.lilitaOne(
+                  style: TextStyle(fontFamily: 'LilitaOne', 
                     color: const Color(0xFF38BDF8),
                     fontSize: 13,
                     shadows: _brawlShadows(),
@@ -149,7 +148,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                 const SizedBox(height: 6),
                 TextField(
                   controller: _nameController,
-                  style: GoogleFonts.nunito(
+                  style: TextStyle(fontFamily: 'Nunito', 
                     color: Colors.white,
                     fontWeight: FontWeight.w900,
                     fontSize: 15,
@@ -195,7 +194,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                             children: [
                               Text(
                                 'HARİTA',
-                                style: GoogleFonts.lilitaOne(
+                                style: TextStyle(fontFamily: 'LilitaOne', 
                                   fontSize: 11,
                                   color: const Color(0xFF4ADE80),
                                   shadows: _brawlShadows(),
@@ -206,7 +205,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                                 map.name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.nunito(
+                                style: TextStyle(fontFamily: 'Nunito', 
                                   fontSize: 13,
                                   fontWeight: FontWeight.w900,
                                   color: Colors.white,
@@ -236,7 +235,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                             children: [
                               Text(
                                 'BIÇAK',
-                                style: GoogleFonts.lilitaOne(
+                                style: TextStyle(fontFamily: 'LilitaOne', 
                                   fontSize: 11,
                                   color: const Color(0xFFFACC15),
                                   shadows: _brawlShadows(),
@@ -247,7 +246,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                                 equippedBlade.name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.nunito(
+                                style: TextStyle(fontFamily: 'Nunito', 
                                   fontSize: 13,
                                   fontWeight: FontWeight.w900,
                                   color: equippedBlade.bladeColor,
@@ -285,7 +284,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                               const SizedBox(width: 6),
                               Text(
                                 'BOT SAYISI',
-                                style: GoogleFonts.lilitaOne(
+                                style: TextStyle(fontFamily: 'LilitaOne', 
                                   fontSize: 12,
                                   color: const Color(0xFF38BDF8),
                                   shadows: _brawlShadows(),
@@ -299,7 +298,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                                 : _botCount == 10
                                     ? '10 BOT (MAX KAOS)'
                                     : '$_botCount BOT',
-                            style: GoogleFonts.nunito(
+                            style: TextStyle(fontFamily: 'Nunito', 
                               fontSize: 13,
                               fontWeight: FontWeight.w900,
                               color: _botCount == 0
@@ -400,7 +399,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> {
                     alignment: Alignment.center,
                     child: Text(
                       'SAVAŞA BAŞLA!',
-                      style: GoogleFonts.lilitaOne(
+                      style: TextStyle(fontFamily: 'LilitaOne', 
                         fontSize: 20,
                         letterSpacing: 0.8,
                         color: Colors.white,

@@ -116,7 +116,6 @@ export class ArenaEngine {
   constructor(mapId: string = 'temple') {
     this.mapConfig = getMapConfig(mapId);
     this.initPowerUps();
-    this.startSimulation();
     this.reconcileBots();
   }
 
@@ -165,6 +164,7 @@ export class ArenaEngine {
     player.blade.y = player.y + player.blade.orbitRadius * Math.sin(player.blade.angle);
 
     this.players.set(client.sessionId, player);
+    if (!this.simTimer) this.startSimulation();
 
     // Initial handshake packet
     client.send('init', {
@@ -180,6 +180,7 @@ export class ArenaEngine {
     this.clients.delete(sessionId);
     this.players.delete(sessionId);
     this.reconcileBots();
+    if (this.clients.size === 0) this.stopSimulation();
   }
 
   public handleMessage(sessionId: string, type: string, data: any) {
@@ -199,7 +200,8 @@ export class ArenaEngine {
         player.facing = Math.atan2(player.inputDy, player.inputDx);
       }
     } else if (type === 'throw') {
-      this.throwBlade(player);
+      const a = Number(data?.angle);
+      this.throwBlade(player, Number.isFinite(a) ? a : undefined);
     } else if (type === 'join') {
       if (data?.name) player.name = data.name.trim();
       if (data?.botCount !== undefined) {
@@ -252,8 +254,13 @@ export class ArenaEngine {
   }
 
   private startSimulation() {
+    let last = performance.now();
     this.simTimer = setInterval(() => {
-      this.update(1 / 30);
+      const now = performance.now();
+      // Use real elapsed time so a late timer tick does not slow the game down
+      const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      this.update(dt);
     }, 1000 / 30);
   }
 
@@ -351,11 +358,15 @@ export class ArenaEngine {
     resolveWallCollisions(player, this.mapConfig);
   }
 
-  private throwBlade(player: EnginePlayer) {
+  private throwBlade(player: EnginePlayer, clientAngle?: number) {
     const b = player.blade;
     if (b.state !== 'orbit') return;
 
     b.state = 'out';
+    if (clientAngle !== undefined) {
+      const twoPi = Math.PI * 2;
+      b.angle = ((clientAngle % twoPi) + twoPi) % twoPi;
+    }
     b.frozenAngle = b.angle;
     b.dirX = Math.cos(b.frozenAngle);
     b.dirY = Math.sin(b.frozenAngle);
@@ -405,14 +416,7 @@ export class ArenaEngine {
       });
     });
 
-    // 2. Players & Bots (zero-allocation human lookup)
-    let humanPlayer: EnginePlayer | undefined;
-    for (const p of this.players.values()) {
-      if (!p.isBot) {
-        humanPlayer = p;
-        break;
-      }
-    }
+    // 2. Players & Bots
 
     this.players.forEach((player) => {
       if (player.dmgTimer > 0) player.dmgTimer = Math.max(0, player.dmgTimer - dt);
@@ -422,8 +426,9 @@ export class ArenaEngine {
       let my = 0;
 
       if (player.isBot) {
-        if (humanPlayer) {
-          this.updateBotAI(player, humanPlayer, dt);
+        const target = this.findBotTarget(player);
+        if (target) {
+          this.updateBotAI(player, target, dt);
         }
         mx = player.aiMoveX;
         my = player.aiMoveY;
@@ -455,6 +460,22 @@ export class ArenaEngine {
 
     // 3. Broadcast Snapshot
     this.broadcastStateSnapshot();
+  }
+
+  private findBotTarget(bot: EnginePlayer): EnginePlayer | undefined {
+    let best: EnginePlayer | undefined;
+    let bestScore = Infinity;
+    for (const p of this.players.values()) {
+      if (p.id === bot.id) continue;
+      const d = Math.hypot(p.x - bot.x, p.y - bot.y);
+      // Humans are 1.6x more attractive than bots
+      const score = p.isBot ? d * 1.6 : d;
+      if (score < bestScore) {
+        bestScore = score;
+        best = p;
+      }
+    }
+    return best;
   }
 
   // Exact Enemy AI logic matching HTML prototype
@@ -625,6 +646,10 @@ export class ArenaEngine {
         frozenAngle: Math.round(p.blade.frozenAngle * 1000) / 1000,
         dmgTimer: Math.round(p.dmgTimer * 10) / 10,
         shieldTimer: Math.round(p.shieldTimer * 10) / 10,
+        shieldHits: p.shieldHits,
+        orbitRadius: p.blade.orbitRadius,
+        speed: p.speed,
+        inBush: p.inBush,
         isHidden: p.isHidden,
       });
     });

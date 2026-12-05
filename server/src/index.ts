@@ -39,13 +39,28 @@ app.get('/api/blades', (_req, res) => {
 
 const server = http.createServer(app);
 
-// 1. Authoritative Game Engine Instance
-export const globalArenaEngine = new ArenaEngine('temple');
+// 1. One authoritative engine per map, created on first use
+const engines = new Map<string, ArenaEngine>();
+function engineFor(mapId: string): ArenaEngine {
+  const id = MAPS[mapId] ? mapId : 'temple';
+  let engine = engines.get(id);
+  if (!engine) {
+    engine = new ArenaEngine(id);
+    engines.set(id, engine);
+  }
+  return engine;
+}
 
 // 2. Direct WebSocket Server on /arena
 const wss = new WebSocketServer({ noServer: true });
 
-wss.on('connection', (ws: WebSocket) => {
+wss.on('connection', (ws: WebSocket, request: http.IncomingMessage) => {
+  let mapId = 'temple';
+  try {
+    mapId = new URL(request.url || '/', 'http://x').searchParams.get('map') || 'temple';
+  } catch (_) {}
+  const engine = engineFor(mapId);
+  ws.on('error', () => {});
   const sessionId = 'cli_' + Math.random().toString(36).substring(2, 9);
 
   const clientConn: ClientConnection = {
@@ -63,24 +78,22 @@ wss.on('connection', (ws: WebSocket) => {
     isOpen: () => ws.readyState === WebSocket.OPEN,
   };
 
-  globalArenaEngine.registerClient(clientConn);
+  engine.registerClient(clientConn);
 
   ws.on('message', (raw) => {
     try {
       const parsed = JSON.parse(raw.toString());
       if (parsed?.type) {
-        globalArenaEngine.handleMessage(sessionId, parsed.type, parsed.data);
+        engine.handleMessage(sessionId, parsed.type, parsed.data);
       }
     } catch (_) {}
   });
 
   ws.on('close', () => {
-    globalArenaEngine.removeClient(sessionId);
+    engine.removeClient(sessionId);
   });
 
-  ws.on('error', () => {
-    globalArenaEngine.removeClient(sessionId);
-  });
+
 });
 
 // 3. Colyseus Game Server Setup with noServer transport

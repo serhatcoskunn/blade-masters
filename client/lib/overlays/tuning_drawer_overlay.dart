@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../game/orbit_blade_game.dart';
 
 class TuningDrawerOverlay extends StatefulWidget {
@@ -72,7 +71,7 @@ class _TuningDrawerOverlayState extends State<TuningDrawerOverlay> {
               children: [
                 Text(
                   'CANLI FİZİK AYARLARI',
-                  style: GoogleFonts.lilitaOne(
+                  style: TextStyle(fontFamily: 'LilitaOne', 
                     color: const Color(0xFFFACC15),
                     fontSize: 14,
                     shadows: const [
@@ -152,7 +151,7 @@ class _TuningDrawerOverlayState extends State<TuningDrawerOverlay> {
           children: [
             Text(
               label,
-              style: GoogleFonts.nunito(
+              style: TextStyle(fontFamily: 'Nunito', 
                 color: const Color(0xFF94A3B8),
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
@@ -167,7 +166,7 @@ class _TuningDrawerOverlayState extends State<TuningDrawerOverlay> {
               ),
               child: Text(
                 valueStr,
-                style: GoogleFonts.lilitaOne(
+                style: TextStyle(fontFamily: 'LilitaOne', 
                   color: const Color(0xFF38BDF8),
                   fontSize: 12,
                 ),

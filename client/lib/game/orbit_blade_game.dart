@@ -1,57 +1,68 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:flame/events.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
+
 import '../models/blade_catalog.dart';
 import '../models/game_models.dart';
 import '../models/map_config.dart';
 import '../network/network_service.dart';
 import '../services/storage_service.dart';
+import 'art.dart';
+import 'sim.dart';
 
-const Color kOutlineColor = Color(0xFF0F172A);
-
-/// Maximum number of particles allowed at once to prevent GC pressure.
-const int kMaxParticles = 120;
-
-/// Maximum number of floating combat texts at once.
+const int kMaxParticles = 160;
 const int kMaxFloatingTexts = 24;
+const int kMaxTrailPoints = 14;
+const double kTrailLife = 0.2;
 
-/// Maximum blade trail points per player.
-const int kMaxBladeTrailPoints = 12;
+/// How far behind the server timeline remote entities are drawn (ms). Gives
+/// the interpolator two to three snapshots to blend between at 30 Hz.
+const double kInterpDelayMs = 100;
+
+class _PredSample {
+  double t;
+  double x;
+  double y;
+  _PredSample(this.t, this.x, this.y);
+}
 
 class OrbitBladeGame extends FlameGame with KeyboardEvents {
   final NetworkService network;
 
   OrbitBladeGame({required this.network});
 
-  // Active Map
   MapConfigData currentMap = kMapConfigs[0];
 
-  // Local Player Properties
   String mySessionId = 'local_player';
   PlayerStateModel? localPlayer;
   BladeSpec activeSpec = kBladeCatalog[0];
 
-  // Entities
   final Map<String, PlayerStateModel> players = {};
   final List<PowerUpStateModel> powerUps = [];
   final List<ParticleEffect> particles = [];
+  final List<ShockwaveEffect> shockwaves = [];
   final List<FloatingCombatText> floatingTexts = [];
+  final List<KillFeedEntry> _killFeed = [];
 
-  // Smooth Camera Coordinates
+  // Camera (world units) and zoom (screen px per world unit)
   double cameraX = kWorldWidth / 2;
   double cameraY = kWorldHeight / 2;
+  double zoom = 1.0;
+  double _lookX = 0;
+  double _lookY = 0;
 
-  // Visual Effects & Timers
   double globalTime = 0.0;
   double screenShakeTimer = 0.0;
   double screenShakeMag = 0.0;
   double hitStopTimer = 0.0;
+  double _damageFlash = 0.0;
 
-  // Real-time HUD State Notifiers
+  // HUD notifiers
   final ValueNotifier<double> hpNotifier = ValueNotifier(1.0);
   final ValueNotifier<int> goldNotifier = ValueNotifier(0);
   final ValueNotifier<int> killsNotifier = ValueNotifier(0);
@@ -59,166 +70,86 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
   final ValueNotifier<int> matchTimeNotifier = ValueNotifier(0);
   final ValueNotifier<bool> bladeInOrbitNotifier = ValueNotifier(true);
   final ValueNotifier<List<LeaderboardEntry>> leaderboardNotifier = ValueNotifier([]);
+  final ValueNotifier<List<KillFeedEntry>> killFeedNotifier = ValueNotifier([]);
+  final ValueNotifier<String> connectionNotifier = ValueNotifier('');
 
-  // Input State (Keyboard + Virtual Joystick)
+  // Input
   double joystickDx = 0.0;
   double joystickDy = 0.0;
   final Set<LogicalKeyboardKey> _pressedKeys = {};
   final math.Random _random = math.Random();
-
-  // --- Cached TextPainter LRU pool (LinkedHashMap insertion order = O(1) LRU) ---
-  final Map<String, TextPainter> _textCache = {};
-  static const int _maxTextCacheSize = 96;
-  final Map<int, TextStyle> _outlineStyleCache = {};
-  final Map<int, TextStyle> _fillStyleCache = {};
-
-  // --- Cached static floor + perimeter picture (regenerated only on map change) ---
-  ui.Picture? _floorPicture;
-  String? _floorMapId;
-
-  // --- Cached precomputed wall RRects per map ---
-  final List<_WallRRects> _wallRRectCache = [];
-  String? _wallCacheMapId;
-
-  // --- Reusable depth sort list ---
-  final List<_RenderItem> _renderablePool = [];
-
-  // --- Input throttling for network ---
   double _lastSentMx = 0.0;
   double _lastSentMy = 0.0;
+  double _resendTimer = 0.0;
 
-  // --- Reusable Paint objects (zero per-frame Paint allocation) ---
-  static final Paint _powerShadowPaint = Paint()..color = const Color(0x330F172A);
-  static final Paint _powerGemPaint = Paint();
-  static final Paint _powerStrokePaint = Paint()
-    ..color = kOutlineColor
-    ..strokeWidth = 3.5
-    ..style = PaintingStyle.stroke;
-  static final Paint _powerShinePaint = Paint()..color = const Color(0x8CFFFFFF);
+  // Online client-side prediction of the local player
+  final List<_PredSample> _predHistory = [];
+  bool _wasOffline = false;
+  double _hudTimer = 0;
 
+  GameArt? _art;
+
+  // Text cache (LRU via insertion order)
+  final Map<String, TextPainter> _textCache = {};
+  static const int _maxTextCacheSize = 128;
+
+  // Reusable buffers for batched particle drawing
+  final Float32List _atlasXform = Float32List(kMaxParticles * 4);
+  final Float32List _atlasRects = Float32List(kMaxParticles * 4);
+  final Int32List _atlasColors = Int32List(kMaxParticles);
+  final Float32List _aimPoints = Float32List(128);
+  final List<_RenderItem> _renderables = [];
+
+  // Paints (allocated once)
+  static final Paint _spritePaint = Paint()..filterQuality = FilterQuality.low;
+  static final Paint _tintPaint = Paint()..filterQuality = FilterQuality.low;
+  static final Paint _atlasPaint = Paint()..filterQuality = FilterQuality.low;
+  static final Paint _fill = Paint();
+  static final Paint _stroke = Paint()..style = PaintingStyle.stroke;
+  static final Paint _trailPaint = Paint();
   static final Paint _aimPaint = Paint()
-    ..strokeWidth = 3.0
-    ..style = PaintingStyle.stroke;
-  static final Paint _slotFillPaint = Paint()
-    ..color = const Color(0x59FACC15)
-    ..style = PaintingStyle.fill;
-  static final Paint _slotStrokePaint = Paint()
-    ..color = const Color(0xFFFACC15)
-    ..strokeWidth = 2.5
-    ..style = PaintingStyle.stroke;
-
-  static final Paint _wallShadowPaint = Paint()..color = const Color(0x3D0F172A);
-  static final Paint _wallFrontPaint = Paint()..color = const Color(0xFF475569);
-  static final Paint _wallTopFacePaint = Paint()..color = const Color(0xFF94A3B8);
-  static final Paint _wallHighlightPaint = Paint()..color = const Color(0xFFCBD5E1);
-  static final Paint _wallContourPaint = Paint()
-    ..color = kOutlineColor
-    ..strokeWidth = 3.5
-    ..style = PaintingStyle.stroke;
-  static final Paint _wallSeamPaint = Paint()
-    ..color = kOutlineColor
-    ..strokeWidth = 2.5
-    ..style = PaintingStyle.stroke;
-
-  static final Paint _bushShadowPaint = Paint()..color = const Color(0x380F172A);
-  static final Paint _bushOutlinePaint = Paint()..color = kOutlineColor;
-  static final Paint _bushDarkEmeraldPaint = Paint()..color = const Color(0xFF15803D);
-  static final Paint _bushMidGreenPaint = Paint()..color = const Color(0xFF22C55E);
-  static final Paint _bushLimeHighlightPaint = Paint()..color = const Color(0xFF4ADE80);
-  static final Paint _bushAlphaLayerPaint = Paint()..color = const Color(0x8FFFFFFF);
-
-  static final Paint _brawlerAlphaLayerPaint = Paint()..color = const Color(0xA6FFFFFF);
-  static final Paint _brawlerShadowPaint = Paint()..color = const Color(0x4D0F172A);
-  static final Paint _brawlerAuraPaint = Paint()
-    ..color = const Color(0xFFFB923C)
-    ..strokeWidth = 3.0
-    ..style = PaintingStyle.stroke;
-  static final Paint _brawlerShieldFillPaint = Paint()
-    ..color = const Color(0x2E38BDF8)
-    ..style = PaintingStyle.fill;
-  static final Paint _brawlerShieldStrokePaint = Paint()
-    ..color = const Color(0xFF38BDF8)
-    ..strokeWidth = 3.0
-    ..style = PaintingStyle.stroke;
-  static final Paint _brawlerTrimPaint = Paint();
-  static final Paint _brawlerBodyPaint = Paint();
-  static final Paint _brawlerCrestPaint = Paint();
-  static final Paint _brawlerStrokePaint = Paint()
-    ..color = kOutlineColor
-    ..strokeWidth = 3.5
-    ..style = PaintingStyle.stroke;
-  static final Paint _brawlerCrestStrokePaint = Paint()
-    ..color = kOutlineColor
-    ..strokeWidth = 3.0
-    ..style = PaintingStyle.stroke;
-  static final Paint _brawlerShinePaint = Paint()..color = const Color(0x73FFFFFF);
-
-  static final Paint _hpBgPaint = Paint()..color = kOutlineColor;
-  static final Paint _hpFillPaint = Paint();
-  static final Paint _hpHlPaint = Paint()..color = const Color(0x59FFFFFF);
-
-  static final Paint _bladeTrailPaint = Paint()
     ..strokeCap = StrokeCap.round
-    ..style = PaintingStyle.stroke;
-  static final Paint _bladeEdgePaint = Paint();
-  static final Paint _bladeCorePaint = Paint();
-  static final Paint _bladeStrokePaint = Paint()
-    ..color = kOutlineColor
-    ..strokeWidth = 3.5
-    ..style = PaintingStyle.stroke;
-  static final Paint _bladeRivetPaint = Paint()..color = const Color(0xFFFACC15);
-  static final Paint _bladeRivetStrokePaint = Paint()
-    ..color = kOutlineColor
-    ..strokeWidth = 2.0
-    ..style = PaintingStyle.stroke;
-
-  static final Paint _particleFillPaint = Paint();
-  static final Paint _particleStrokePaint = Paint()
-    ..strokeWidth = 2.0
-    ..style = PaintingStyle.stroke;
-
-  // --- Static pre-built boomerang blade Paths ---
-  static final Path _bladeEdgePath = Path()
-    ..moveTo(22, 0)
-    ..quadraticBezierTo(4, -14, -16, -9)
-    ..lineTo(-10, 0)
-    ..lineTo(-16, 9)
-    ..quadraticBezierTo(4, 14, 22, 0)
-    ..close();
-
-  static final Path _bladeCorePath = Path()
-    ..moveTo(16, 0)
-    ..quadraticBezierTo(3, -8, -11, -5)
-    ..lineTo(-7, 0)
-    ..lineTo(-11, 5)
-    ..quadraticBezierTo(3, 8, 16, 0)
-    ..close();
-
-  // --- Reusable static RRects for brawler geometry ---
-  static final RRect _shoulderLeftRRect = RRect.fromRectAndRadius(const Rect.fromLTWH(-10, -27, 20, 12), const Radius.circular(6));
-  static final RRect _shoulderRightRRect = RRect.fromRectAndRadius(const Rect.fromLTWH(-10, 15, 20, 12), const Radius.circular(6));
-  static final RRect _visorRRect = RRect.fromRectAndRadius(const Rect.fromLTWH(-4, -11, 18, 22), const Radius.circular(7));
-  static final RRect _hpBgRRect = RRect.fromRectAndRadius(const Rect.fromLTWH(-29, -44, 58, 14), const Radius.circular(6));
+    ..strokeWidth = 5.0;
+  Paint? _vignettePaint;
+  Paint? _hurtPaint;
+  Size _vignetteSize = Size.zero;
 
   @override
-  Color backgroundColor() => const Color(0xFFE5C687); // Warm Desert Floor
+  Color backgroundColor() => const Color(0xFF14161F);
 
   @override
   Future<void> onLoad() async {
     await super.onLoad();
 
     goldNotifier.value = StorageService.getGold();
-    final equippedId = StorageService.getEquippedBlade();
-    activeSpec = getBladeSpecById(equippedId);
+    activeSpec = getBladeSpecById(StorageService.getEquippedBlade());
+    currentMap = getMapConfigById(network.activeMapId ?? StorageService.getSelectedMap());
 
-    final mapId = StorageService.getSelectedMap();
-    currentMap = getMapConfigById(mapId);
-
-    // Register Network Callbacks
     network.onStateSync = _handleStateSync;
     network.onHit = _handleHit;
     network.onKill = _handleKill;
     network.onPowerUp = _handlePowerUp;
+
+    _art = GameArt();
+    _ensureMapArt();
+  }
+
+  @override
+  void onGameResize(Vector2 size) {
+    super.onGameResize(size);
+    // Show about 560 world units vertically (more on tablets): a phone in
+    // landscape now sees the whole throw range instead of a thin slice.
+    zoom = (size.y / 560).clamp(0.55, 1.35);
+  }
+
+  double get _floorScale {
+    final views = ui.PlatformDispatcher.instance.views;
+    final dpr = views.isEmpty ? 2.0 : views.first.devicePixelRatio;
+    return (dpr * zoom).clamp(1.25, 2.0);
+  }
+
+  void _ensureMapArt() {
+    _art?.ensureMap(currentMap, _floorScale);
   }
 
   void updateActiveSpec(BladeSpec spec) {
@@ -227,23 +158,17 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
 
   void switchMap(String mapId) {
     currentMap = getMapConfigById(mapId);
-    // Invalidate cached floor & wall geometry when map changes
-    _floorPicture?.dispose();
-    _floorPicture = null;
-    _floorMapId = null;
-    _wallCacheMapId = null;
+    if (_art != null) _ensureMapArt();
   }
 
   @override
   void onRemove() {
-    _floorPicture?.dispose();
-    _floorPicture = null;
     for (final tp in _textCache.values) {
       tp.dispose();
     }
     _textCache.clear();
-    _outlineStyleCache.clear();
-    _fillStyleCache.clear();
+    _art?.dispose();
+    _art = null;
     super.onRemove();
   }
 
@@ -253,10 +178,16 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
   }
 
   void triggerThrow() {
-    if (localPlayer != null && localPlayer!.bladeState == BladeCombatState.orbit) {
-      network.sendThrow();
-      bladeInOrbitNotifier.value = false;
+    final me = localPlayer;
+    if (me == null || me.bladeState != BladeCombatState.orbit) return;
+    final angle = me.bladeAngle;
+    if (!network.isOfflinePractice) {
+      // Predict the throw locally so it leaves the instant the button is hit
+      ArenaSim.throwBlade(me, angle);
     }
+    network.sendThrow(angle);
+    bladeInOrbitNotifier.value = false;
+    HapticFeedback.selectionClick();
   }
 
   void triggerShake(double mag, double duration) {
@@ -264,113 +195,257 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     screenShakeTimer = math.max(screenShakeTimer, duration);
   }
 
-  void _spawnBurst(double x, double y, Color color, int count) {
-    // Cap total particles to prevent GC pressure
-    final spawnCount = math.min(count, kMaxParticles - particles.length);
-    if (spawnCount <= 0) return;
+  // ===========================================================================
+  // EFFECTS
+  // ===========================================================================
 
-    for (int i = 0; i < spawnCount; i++) {
-      final a = (math.pi * 2 * i) / count + _random.nextDouble() * 0.5;
-      final spd = 90.0 + _random.nextDouble() * 170.0;
+  void _spawnBurst(double x, double y, Color color, int count, {double speed = 1.0, bool debris = true}) {
+    for (int i = 0; i < count; i++) {
+      if (particles.length >= kMaxParticles) break;
+      final a = (math.pi * 2 * i) / count + _random.nextDouble() * 0.6;
+      final spd = (140.0 + _random.nextDouble() * 260.0) * speed;
+      final isGlow = !debris || i.isEven;
+      final life = 0.25 + _random.nextDouble() * 0.25;
       particles.add(ParticleEffect(
         x: x,
         y: y,
         vx: math.cos(a) * spd,
         vy: math.sin(a) * spd,
-        life: 0.28 + _random.nextDouble() * 0.16,
-        maxLife: 0.44,
-        size: 5.0 + _random.nextDouble() * 5.0,
-        color: color,
-        star: i % 2 == 0,
+        life: life,
+        maxLife: life,
+        size: isGlow ? 10.0 + _random.nextDouble() * 10.0 : 3.0 + _random.nextDouble() * 3.0,
+        color: isGlow ? color : Color.lerp(color, Colors.white, 0.35)!,
+        glow: isGlow,
+        drag: isGlow ? 5.0 : 2.5,
       ));
     }
   }
 
-  // Keyboard Event Listener
+  void _addShockwave(double x, double y, Color color, double radius, [double life = 0.35]) {
+    if (shockwaves.length > 12) shockwaves.removeAt(0);
+    shockwaves.add(ShockwaveEffect(x: x, y: y, maxRadius: radius, color: color, life: life, maxLife: life));
+  }
+
+  void _addFloatingText(double x, double y, String text, Color color, {double size = 16}) {
+    if (floatingTexts.length >= kMaxFloatingTexts) floatingTexts.removeAt(0);
+    floatingTexts.add(FloatingCombatText(
+      x: x + (_random.nextDouble() - 0.5) * 14,
+      y: y,
+      text: text,
+      color: color,
+      size: size,
+    ));
+  }
+
   @override
   KeyEventResult onKeyEvent(KeyEvent event, Set<LogicalKeyboardKey> keysPressed) {
-    _pressedKeys.clear();
-    _pressedKeys.addAll(keysPressed);
-
+    _pressedKeys
+      ..clear()
+      ..addAll(keysPressed);
     if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.space) {
       triggerThrow();
       return KeyEventResult.handled;
     }
-
     return KeyEventResult.ignored;
   }
 
-  void _handleStateSync(List<PlayerStateModel> serverPlayers, List<PowerUpStateModel> serverPowerUps, int matchTime) {
+  // ===========================================================================
+  // NETWORK EVENTS
+  // ===========================================================================
+
+  void _handleStateSync(List<PlayerStateModel> serverPlayers, List<PowerUpStateModel> serverPowerUps, int matchTime, double serverT) {
     matchTimeNotifier.value = matchTime;
-    mySessionId = network.mySessionId;
+    final offline = network.isOfflinePractice;
 
-    final receivedIds = <String>{};
+    if (offline != _wasOffline || mySessionId != network.mySessionId) {
+      // Mode or session changed (e.g. fell back to practice): start clean
+      _wasOffline = offline;
+      mySessionId = network.mySessionId;
+      players.clear();
+      localPlayer = null;
+      _predHistory.clear();
+      final mapId = network.activeMapId;
+      if (mapId != null && mapId != currentMap.id) switchMap(mapId);
+    }
 
-    for (final sp in serverPlayers) {
-      receivedIds.add(sp.id);
-      if (players.containsKey(sp.id)) {
-        final existing = players[sp.id]!;
-        existing.name = sp.name;
-        existing.hp = sp.hp;
-        existing.maxHp = sp.maxHp;
-        existing.kills = sp.kills;
-        existing.facing = sp.facing;
-        existing.bladeId = sp.bladeId;
-        existing.bladeState = sp.bladeState;
-        existing.bladeAngle = sp.bladeAngle;
-        existing.bladeSpin = sp.bladeSpin;
-        existing.bladeX = sp.bladeX;
-        existing.bladeY = sp.bladeY;
-        existing.frozenAngle = sp.frozenAngle;
-        existing.powerTimer = sp.powerTimer;
-        existing.shieldHits = sp.shieldHits;
-        existing.shieldTimer = sp.shieldTimer;
-        existing.isHidden = sp.isHidden;
-        existing.inBush = sp.inBush;
-
-        // Smooth Interpolation Target
-        existing.targetX = sp.x;
-        existing.targetY = sp.y;
-      } else {
-        players[sp.id] = sp;
+    if (offline) {
+      // The practice sim hands us its live objects; draw them directly
+      if (players.length != serverPlayers.length) {
+        players.clear();
+        for (final sp in serverPlayers) {
+          players[sp.id] = sp;
+        }
       }
+    } else {
+      final received = <String>{};
+      for (final sp in serverPlayers) {
+        received.add(sp.id);
+        final existing = players[sp.id];
+        if (sp.id == mySessionId) {
+          if (existing == null) {
+            players[sp.id] = sp;
+            cameraX = sp.x;
+            cameraY = sp.y;
+          } else {
+            _reconcileLocal(existing, sp);
+          }
+          continue;
+        }
+        if (existing == null) {
+          players[sp.id] = sp;
+          sp.snaps.add(NetSnap(serverT, sp.x, sp.y, sp.bladeX, sp.bladeY, sp.facing, sp.bladeSpin));
+        } else {
+          _copyServerState(existing, sp);
+          final snaps = existing.snaps;
+          if (snaps.isNotEmpty) {
+            final last = snaps.last;
+            final jump = hypot(sp.x - last.x, sp.y - last.y);
+            if (jump > 180) {
+              // Respawn: teleport instead of sliding across the arena
+              snaps.clear();
+              existing.renderX = sp.x;
+              existing.renderY = sp.y;
+              existing.displayHp = sp.hp;
+              existing.trail.clear();
+            } else if (serverT <= last.t) {
+              continue;
+            }
+          }
+          snaps.add(NetSnap(serverT, sp.x, sp.y, sp.bladeX, sp.bladeY, sp.facing, sp.bladeSpin));
+          if (snaps.length > 12) snaps.removeAt(0);
+        }
+      }
+      players.removeWhere((id, _) => !received.contains(id));
     }
 
-    players.removeWhere((id, _) => !receivedIds.contains(id));
+    powerUps
+      ..clear()
+      ..addAll(serverPowerUps);
 
-    // Power-ups sync
-    powerUps.clear();
-    powerUps.addAll(serverPowerUps);
-
-    // Update Local Player Reference
-    if (players.containsKey(mySessionId)) {
-      localPlayer = players[mySessionId];
-      hpNotifier.value = (localPlayer!.hp / localPlayer!.maxHp).clamp(0.0, 1.0);
-      killsNotifier.value = localPlayer!.kills;
-      bladeInOrbitNotifier.value = localPlayer!.bladeState == BladeCombatState.orbit;
-
+    final me = players[mySessionId];
+    localPlayer = me;
+    if (me != null) {
+      hpNotifier.value = (me.hp / me.maxHp).clamp(0.0, 1.0);
+      killsNotifier.value = me.kills;
+      bladeInOrbitNotifier.value = me.bladeState == BladeCombatState.orbit;
       final buffs = <String>[];
-      if (localPlayer!.powerTimer > 0) buffs.add('2X GÜÇ ${localPlayer!.powerTimer.toStringAsFixed(1)}s');
-      if (localPlayer!.shieldHits > 0) buffs.add('KALKAN');
-      buffsNotifier.value = buffs.join(' • ');
+      if (me.powerTimer > 0) buffs.add('2X GÜÇ ${me.powerTimer.ceil()}s');
+      if (me.shieldHits > 0) buffs.add('KALKAN');
+      final b = buffs.join(' • ');
+      if (b != buffsNotifier.value) buffsNotifier.value = b;
     }
 
-    // Update Live Leaderboard (avoid allocating if unchanged)
     _updateLeaderboard();
   }
 
-  /// Separated leaderboard update to avoid per-sync allocation when nothing changed.
+  void _copyServerState(PlayerStateModel dst, PlayerStateModel src) {
+    dst.name = src.name;
+    dst.hp = src.hp;
+    dst.maxHp = src.maxHp;
+    dst.kills = src.kills;
+    dst.speed = src.speed;
+    dst.radius = src.radius;
+    dst.bladeId = src.bladeId;
+    dst.bladeState = src.bladeState;
+    dst.bladeAngle = src.bladeAngle;
+    dst.frozenAngle = src.frozenAngle;
+    dst.orbitRadius = src.orbitRadius;
+    dst.powerTimer = src.powerTimer;
+    dst.shieldHits = src.shieldHits;
+    dst.shieldTimer = src.shieldTimer;
+    dst.isHidden = src.isHidden;
+    dst.inBush = src.inBush;
+    dst.x = src.x;
+    dst.y = src.y;
+    dst.facing = src.facing;
+    dst.bladeX = src.bladeX;
+    dst.bladeY = src.bladeY;
+    dst.bladeSpin = src.bladeSpin;
+  }
+
+  /// Gently pulls the predicted local player towards the server position it
+  /// had one round trip ago; snaps on respawn.
+  void _reconcileLocal(PlayerStateModel me, PlayerStateModel sp) {
+    me.name = sp.name;
+    me.hp = sp.hp;
+    me.maxHp = sp.maxHp;
+    me.kills = sp.kills;
+    me.speed = sp.speed;
+    me.radius = sp.radius;
+    me.orbitRadius = sp.orbitRadius;
+    me.powerTimer = sp.powerTimer;
+    me.shieldHits = sp.shieldHits;
+    me.shieldTimer = sp.shieldTimer;
+    me.bladeId = sp.bladeId;
+
+    final now = network.nowMs;
+    final past = _historyAt(now - network.rttMs - 16);
+    final hx = past?.x ?? me.x;
+    final hy = past?.y ?? me.y;
+    final ex = sp.x - hx;
+    final ey = sp.y - hy;
+    final err = hypot(ex, ey);
+
+    if (err > 160) {
+      // Respawned or badly desynced: jump to the server's truth
+      me.x = sp.x;
+      me.y = sp.y;
+      me.renderX = sp.x;
+      me.renderY = sp.y;
+      me.displayHp = sp.hp;
+      me.bladeState = BladeCombatState.orbit;
+      me.bladeAngle = sp.bladeAngle;
+      me.trail.clear();
+      _predHistory.clear();
+      cameraX = sp.x;
+      cameraY = sp.y;
+      return;
+    }
+    if (err < 0.5) return;
+
+    const k = 0.2;
+    final cx = ex * k;
+    final cy = ey * k;
+    final moved = resolveWallCollision(me.x + cx, me.y + cy, me.radius, currentMap);
+    me.x = moved.x;
+    me.y = moved.y;
+    for (final s in _predHistory) {
+      s.x += cx;
+      s.y += cy;
+    }
+  }
+
+  _PredSample? _historyAt(double t) {
+    if (_predHistory.isEmpty) return null;
+    if (t <= _predHistory.first.t) return _predHistory.first;
+    for (int i = _predHistory.length - 1; i >= 0; i--) {
+      final s = _predHistory[i];
+      if (s.t <= t) {
+        if (i == _predHistory.length - 1) return s;
+        final n = _predHistory[i + 1];
+        final f = ((t - s.t) / math.max(0.001, n.t - s.t)).clamp(0.0, 1.0);
+        return _PredSample(t, s.x + (n.x - s.x) * f, s.y + (n.y - s.y) * f);
+      }
+    }
+    return _predHistory.first;
+  }
+
   void _updateLeaderboard() {
-    final board = players.values.map((p) => LeaderboardEntry(
-      name: p.id == mySessionId ? 'SEN' : p.name,
-      kills: p.kills,
-      isMe: p.id == mySessionId,
-    )).toList()
+    final board = players.values
+        .map((p) => LeaderboardEntry(
+              name: p.id == mySessionId ? 'SEN' : p.name,
+              kills: p.kills,
+              isMe: p.id == mySessionId,
+            ))
+        .toList()
       ..sort((a, b) => b.kills.compareTo(a.kills));
 
     final top = board.length > 4 ? board.sublist(0, 4) : board;
+    if (!top.any((e) => e.isMe)) {
+      final mine = board.where((e) => e.isMe);
+      if (mine.isNotEmpty && top.isNotEmpty) top[top.length - 1] = mine.first;
+    }
 
-    // Only update notifier if data actually changed
     final current = leaderboardNotifier.value;
     bool changed = current.length != top.length;
     if (!changed) {
@@ -381,147 +456,241 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
         }
       }
     }
-    if (changed) {
-      leaderboardNotifier.value = top;
+    if (changed) leaderboardNotifier.value = top;
+  }
+
+  static Color _parseHex(String hex) {
+    try {
+      var h = hex.replaceAll('#', '');
+      if (h.length == 6) h = 'FF$h';
+      return Color(int.parse(h, radix: 16));
+    } catch (_) {
+      return const Color(0xFFFACC15);
     }
   }
 
   void _handleHit(double x, double y, double damage, String targetId, String attackerId, String colorHex) {
-    Color col;
-    try {
-      col = Color(int.parse(colorHex.replaceAll('#', '0xFF')));
-    } catch (_) {
-      col = const Color(0xFFFACC15);
-    }
+    final mine = attackerId == mySessionId;
+    final onMe = targetId == mySessionId;
 
     if (damage == 0 && targetId == 'wall') {
-      _spawnBurst(x, y, const Color(0xFFCBD5E1), 6);
-    } else if (damage == 0) {
-      // Shield block
-      _spawnBurst(x, y, const Color(0xFF38BDF8), 10);
-      _addFloatingText(x, y - 28, 'BLOK!', const Color(0xFF38BDF8));
-      if (attackerId == mySessionId || targetId == mySessionId) {
+      // Our own blade's bounce is shown by the local prediction instead
+      if (mine && !network.isOfflinePractice) return;
+      _spawnBurst(x, y, const Color(0xFFFFE7A3), 6, speed: 0.6);
+      return;
+    }
+
+    final target = players[targetId];
+    final tx = target?.renderX ?? x;
+    final ty = target?.renderY ?? y;
+    target?.flashTimer = 0.16;
+
+    if (damage == 0) {
+      _spawnBurst(tx, ty, const Color(0xFF38BDF8), 12);
+      _addShockwave(tx, ty, const Color(0xFF7DD3FC), 46);
+      _addFloatingText(tx, ty - 34, 'BLOK!', const Color(0xFF7DD3FC));
+      if (mine || onMe) {
         hitStopTimer = 0.035;
         triggerShake(5, 0.12);
       }
-    } else {
-      // Successful Damage Hit
-      _spawnBurst(x, y, col, 12);
-      _addFloatingText(x, y - 30, '-${damage.toInt()}', const Color(0xFFEF4444));
-      if (attackerId == mySessionId || targetId == mySessionId) {
-        hitStopTimer = 0.045;
-        triggerShake(8, 0.18);
-      }
+      return;
     }
 
-    if (players.containsKey(targetId)) {
-      players[targetId]!.flashTimer = 0.16;
+    final col = _parseHex(colorHex);
+    _spawnBurst(tx, ty, col, 14);
+    _spawnBurst(tx, ty, const Color(0xFFFFF3C4), 4, speed: 0.5, debris: false);
+    _addShockwave(tx, ty, Colors.white, 40, 0.22);
+    _addFloatingText(
+      tx,
+      ty - 36,
+      '-${damage.toInt()}',
+      onMe ? const Color(0xFFFF5A5A) : const Color(0xFFFFE066),
+      size: mine ? 22 : 17,
+    );
+    if (mine) {
+      hitStopTimer = 0.05;
+      triggerShake(7, 0.16);
+      HapticFeedback.lightImpact();
+    } else if (onMe) {
+      hitStopTimer = 0.04;
+      triggerShake(10, 0.22);
+      _damageFlash = 1.0;
+      HapticFeedback.mediumImpact();
     }
   }
 
   void _handleKill(String killerId, String victimId, String killerName, String victimName, int goldAwarded) {
-    if (killerId == mySessionId && goldAwarded > 0) {
-      StorageService.addGold(goldAwarded);
-      goldNotifier.value = StorageService.getGold();
-      _addFloatingText(
-        localPlayer?.x ?? kWorldWidth / 2,
-        (localPlayer?.y ?? kWorldHeight / 2) - 42,
-        '+$goldAwarded ALTIN',
-        const Color(0xFFFACC15),
-      );
+    final victim = players[victimId];
+    if (victim != null) {
+      final pal = GameArt.paletteFor(victim, victimId == mySessionId);
+      _spawnBurst(victim.renderX, victim.renderY, pal.base, 22, speed: 1.3);
+      _spawnBurst(victim.renderX, victim.renderY, Colors.white, 8, speed: 0.8, debris: false);
+      _addShockwave(victim.renderX, victim.renderY, pal.light, 90, 0.45);
     }
 
-    if (victimId == mySessionId) {
+    if (killerId == mySessionId && goldAwarded > 0) {
+      StorageService.addGold(goldAwarded);
+      goldNotifier.value += goldAwarded;
+      final me = localPlayer;
       _addFloatingText(
-        localPlayer?.x ?? kWorldWidth / 2,
-        (localPlayer?.y ?? kWorldHeight / 2) - 40,
-        'YENİDEN DOĞUŞ',
-        const Color(0xFFF8FAFC),
+        me?.renderX ?? kWorldWidth / 2,
+        (me?.renderY ?? kWorldHeight / 2) - 54,
+        '+$goldAwarded ALTIN',
+        const Color(0xFFFACC15),
+        size: 20,
       );
+      HapticFeedback.heavyImpact();
     }
+    if (victimId == mySessionId) {
+      triggerShake(14, 0.3);
+      _damageFlash = 1.0;
+    }
+
+    _killFeed.add(KillFeedEntry(
+      killer: killerId == mySessionId ? 'SEN' : killerName,
+      victim: victimId == mySessionId ? 'SEN' : victimName,
+      involvesMe: killerId == mySessionId || victimId == mySessionId,
+      time: globalTime,
+    ));
+    while (_killFeed.length > 4) {
+      _killFeed.removeAt(0);
+    }
+    killFeedNotifier.value = List.of(_killFeed);
   }
 
   void _handlePowerUp(String playerId, PowerType type, double x, double y) {
-    _spawnBurst(x, y, type == PowerType.damage ? const Color(0xFFF97316) : (type == PowerType.heal ? const Color(0xFF22C55E) : const Color(0xFF38BDF8)), 12);
-
-    String txt = '2X GÜÇ!';
-    Color col = const Color(0xFFFB923C);
-    if (type == PowerType.heal) {
-      txt = '+45 CAN';
-      col = const Color(0xFF4ADE80);
-    } else if (type == PowerType.shield) {
-      txt = 'KALKAN';
-      col = const Color(0xFF38BDF8);
+    final Color col;
+    final String txt;
+    switch (type) {
+      case PowerType.damage:
+        col = const Color(0xFFFB923C);
+        txt = '2X GÜÇ!';
+        break;
+      case PowerType.heal:
+        col = const Color(0xFF4ADE80);
+        txt = '+45 CAN';
+        break;
+      case PowerType.shield:
+        col = const Color(0xFF38BDF8);
+        txt = 'KALKAN';
+        break;
     }
-
-    _addFloatingText(x, y - 34, txt, col);
+    _spawnBurst(x, y, col, 16, debris: false);
+    _addShockwave(x, y, col, 70, 0.4);
+    _addFloatingText(x, y - 34, txt, col, size: 18);
   }
 
-  /// Add a floating text with cap enforcement.
-  void _addFloatingText(double x, double y, String text, Color color) {
-    if (floatingTexts.length >= kMaxFloatingTexts) {
-      floatingTexts.removeAt(0); // Remove oldest
-    }
-    floatingTexts.add(FloatingCombatText(x: x, y: y, text: text, color: color));
-  }
+  // ===========================================================================
+  // UPDATE
+  // ===========================================================================
 
   @override
   void update(double dt) {
     super.update(dt);
+    dt = math.min(dt, 0.1);
     globalTime += dt;
 
     if (screenShakeTimer > 0) {
       screenShakeTimer = math.max(0.0, screenShakeTimer - dt);
+      if (screenShakeTimer == 0) screenShakeMag = 0;
     }
+    if (_damageFlash > 0) _damageFlash = math.max(0, _damageFlash - dt * 2.5);
     if (hitStopTimer > 0) {
       hitStopTimer = math.max(0.0, hitStopTimer - dt);
       return;
     }
 
-    // 1. Process Movement Inputs (Joystick + Keyboard WASD)
+    // 1. Input (joystick + WASD / arrows)
     double mx = joystickDx;
     double my = joystickDy;
-
     if (_pressedKeys.contains(LogicalKeyboardKey.keyW) || _pressedKeys.contains(LogicalKeyboardKey.arrowUp)) my -= 1.0;
     if (_pressedKeys.contains(LogicalKeyboardKey.keyS) || _pressedKeys.contains(LogicalKeyboardKey.arrowDown)) my += 1.0;
     if (_pressedKeys.contains(LogicalKeyboardKey.keyA) || _pressedKeys.contains(LogicalKeyboardKey.arrowLeft)) mx -= 1.0;
     if (_pressedKeys.contains(LogicalKeyboardKey.keyD) || _pressedKeys.contains(LogicalKeyboardKey.arrowRight)) mx += 1.0;
-
     final mag = hypot(mx, my);
-    if (mag > 0.05) {
-      if (mag > 1.0) {
-        mx /= mag;
-        my /= mag;
-      }
-      if (localPlayer != null) {
-        localPlayer!.facing = math.atan2(my, mx);
-      }
+    if (mag > 1.0) {
+      mx /= mag;
+      my /= mag;
+    } else if (mag < 0.05) {
+      mx = 0;
+      my = 0;
     }
 
-    // Send input to server / offline simulator only when changed (saves 80-99% WS traffic)
-    if ((mx - _lastSentMx).abs() > 0.01 ||
-        (my - _lastSentMy).abs() > 0.01 ||
-        (mx == 0.0 && my == 0.0 && (_lastSentMx != 0.0 || _lastSentMy != 0.0))) {
+    _resendTimer += dt;
+    if ((mx - _lastSentMx).abs() > 0.02 ||
+        (my - _lastSentMy).abs() > 0.02 ||
+        (mx == 0 && my == 0 && (_lastSentMx != 0 || _lastSentMy != 0)) ||
+        (_resendTimer > 0.5 && (mx != 0 || my != 0))) {
       _lastSentMx = mx;
       _lastSentMy = my;
+      _resendTimer = 0;
       network.sendMove(mx, my);
     }
 
-    // 2. Client-side entity interpolation
-    final interp = math.min(1.0, 18.0 * dt);
-    for (final p in players.values) {
-      if (p.flashTimer > 0) p.flashTimer = math.max(0, p.flashTimer - dt);
+    // 2. Simulation / prediction / interpolation
+    final offline = network.isOfflinePractice;
+    if (offline) {
+      network.tickOffline(dt);
+      for (final p in players.values) {
+        _followSim(p, dt);
+      }
+    } else {
+      final me = localPlayer;
+      if (me != null) {
+        if (me.flashTimer > 0) me.flashTimer = math.max(0, me.flashTimer - dt);
+        ArenaSim.movePlayer(me, mx, my, dt, currentMap);
+        if (me.bladeId != activeSpec.id) activeSpec = getBladeSpecById(me.bladeId);
+        if (ArenaSim.stepBlade(me, activeSpec, dt, currentMap)) {
+          _spawnBurst(me.bladeX, me.bladeY, const Color(0xFFFFE7A3), 6, speed: 0.6);
+        }
+        bladeInOrbitNotifier.value = me.bladeState == BladeCombatState.orbit;
+        _followSim(me, dt);
 
-      // Smooth interpolation for remote entities
-      p.renderX += (p.targetX - p.renderX) * interp;
-      p.renderY += (p.targetY - p.renderY) * interp;
-      p.x = p.renderX;
-      p.y = p.renderY;
+        final now = network.nowMs;
+        _predHistory.add(_PredSample(now, me.x, me.y));
+        while (_predHistory.isNotEmpty && now - _predHistory.first.t > 1500) {
+          _predHistory.removeAt(0);
+        }
+      }
+
+      final renderT = network.serverNow() - kInterpDelayMs;
+      for (final p in players.values) {
+        if (identical(p, me)) continue;
+        if (p.flashTimer > 0) p.flashTimer = math.max(0, p.flashTimer - dt);
+        _interpolateRemote(p, renderT, dt);
+      }
+
+      for (final b in currentMap.bushes) {
+        if (b.rustle > 0) b.rustle = math.max(0.0, b.rustle - dt * 2.5);
+      }
+      for (final p in players.values) {
+        if (!p.inBush || p.moveAmount < 0.2 || identical(p, me)) continue;
+        for (final b in currentMap.bushes) {
+          final dx = p.renderX - b.x;
+          final dy = p.renderY - b.y;
+          if (dx * dx + dy * dy < b.r * b.r) b.rustle = math.min(1.0, b.rustle + dt * 5);
+        }
+      }
     }
 
-    // 3. Update Visual FX (O(1) swap-remove, zero closure allocation)
+    // 3. Per-entity visual state
+    for (final p in players.values) {
+      final hpDiff = p.displayHp - p.hp;
+      if (hpDiff > 0) {
+        p.displayHp = math.max(p.hp, p.displayHp - math.max(40.0, hpDiff * 3.0) * dt);
+      } else {
+        p.displayHp = p.hp;
+      }
+      p.walkPhase += dt * 14.0 * p.moveAmount;
+      _updateTrail(p, dt);
+    }
+
+    // 4. FX
     for (int i = particles.length - 1; i >= 0; i--) {
       final p = particles[i];
+      final damp = math.max(0.0, 1.0 - p.drag * dt);
+      p.vx *= damp;
+      p.vy *= damp;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.life -= dt;
@@ -530,641 +699,654 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
         particles.removeLast();
       }
     }
-
+    for (int i = shockwaves.length - 1; i >= 0; i--) {
+      final s = shockwaves[i];
+      s.life -= dt;
+      if (s.life <= 0) shockwaves.removeAt(i);
+    }
     for (int i = floatingTexts.length - 1; i >= 0; i--) {
       final f = floatingTexts[i];
-      f.y -= 34.0 * dt;
+      f.y -= 38.0 * dt;
       f.life -= dt;
-      if (f.life <= 0) {
-        floatingTexts[i] = floatingTexts.last;
-        floatingTexts.removeLast();
+      if (f.life <= 0) floatingTexts.removeAt(i);
+    }
+
+    // 5. Camera: follow with a little look-ahead in the move direction
+    final me = localPlayer;
+    if (me != null) {
+      final la = math.min(1.0, dt * 3.0);
+      _lookX += (mx * 70 - _lookX) * la;
+      _lookY += (my * 50 - _lookY) * la;
+      final f = math.min(1.0, dt * 9.0);
+      cameraX += (me.renderX + _lookX - cameraX) * f;
+      cameraY += (me.renderY + _lookY - cameraY) * f;
+    }
+
+    // 6. Low-frequency HUD bits
+    _hudTimer += dt;
+    if (_hudTimer > 0.5) {
+      _hudTimer = 0;
+      if (_killFeed.isNotEmpty && globalTime - _killFeed.first.time > 4.5) {
+        _killFeed.removeWhere((e) => globalTime - e.time > 4.5);
+        killFeedNotifier.value = List.of(_killFeed);
       }
-    }
-
-    for (final pow in powerUps) {
-      pow.pulse += dt * 4.5;
-    }
-
-    // Smooth Camera Follow
-    if (localPlayer != null) {
-      cameraX += (localPlayer!.x - cameraX) * math.min(1.0, dt * 8.0);
-      cameraY += (localPlayer!.y - cameraY) * math.min(1.0, dt * 8.0);
+      final conn = offline ? 'PRATİK • ÇEVRİMDIŞI' : 'ONLINE • ${network.rttMs.round()} ms';
+      if (conn != connectionNotifier.value) connectionNotifier.value = conn;
     }
   }
 
-  // =========================================================================
-  // 1:1 BRAWL CEL-SHADED 2.5D RENDERING PIPELINE
-  // =========================================================================
+  /// Render state for an entity whose position is simulated locally.
+  void _followSim(PlayerStateModel p, double dt) {
+    final dx = p.x - p.renderX;
+    final dy = p.y - p.renderY;
+    final speed = hypot(dx, dy) / math.max(dt, 0.001);
+    p.renderX = p.x;
+    p.renderY = p.y;
+    p.renderBladeX = p.bladeX;
+    p.renderBladeY = p.bladeY;
+    p.renderBladeSpin = p.bladeSpin;
+    _smoothFacing(p, p.facing, dt);
+    final target = (speed / math.max(1.0, p.speed)).clamp(0.0, 1.0);
+    p.moveAmount += (target - p.moveAmount) * math.min(1.0, dt * 12);
+  }
+
+  void _interpolateRemote(PlayerStateModel p, double renderT, double dt) {
+    final snaps = p.snaps;
+    if (snaps.isEmpty) return;
+
+    // Drop snapshots that are entirely in the past
+    while (snaps.length > 2 && snaps[1].t <= renderT) {
+      snaps.removeAt(0);
+    }
+
+    final prevX = p.renderX;
+    final prevY = p.renderY;
+    double x, y, bx, by, facing, spin;
+
+    final a = snaps.first;
+    if (snaps.length == 1 || renderT <= a.t) {
+      x = a.x;
+      y = a.y;
+      bx = a.bladeX;
+      by = a.bladeY;
+      facing = a.facing;
+      spin = a.bladeSpin;
+    } else {
+      final b = snaps[1];
+      final span = math.max(1.0, b.t - a.t);
+      // Allow a short extrapolation (up to 80 ms) if packets are late
+      final f = ((renderT - a.t) / span).clamp(0.0, 1.0 + 80 / span);
+      x = a.x + (b.x - a.x) * f;
+      y = a.y + (b.y - a.y) * f;
+      bx = a.bladeX + (b.bladeX - a.bladeX) * f;
+      by = a.bladeY + (b.bladeY - a.bladeY) * f;
+      facing = _lerpAngle(a.facing, b.facing, f.clamp(0.0, 1.0));
+      spin = _lerpAngle(a.bladeSpin, b.bladeSpin, f.clamp(0.0, 1.0));
+    }
+
+    p.renderX = x;
+    p.renderY = y;
+    p.renderBladeX = bx;
+    p.renderBladeY = by;
+    p.renderBladeSpin = p.bladeState == BladeCombatState.orbit ? spin : p.renderBladeSpin + 18 * dt;
+    _smoothFacing(p, facing, dt);
+
+    final speed = hypot(x - prevX, y - prevY) / math.max(dt, 0.001);
+    final target = (speed / math.max(1.0, p.speed)).clamp(0.0, 1.0);
+    p.moveAmount += (target - p.moveAmount) * math.min(1.0, dt * 10);
+  }
+
+  static double _lerpAngle(double a, double b, double t) {
+    final d = math.atan2(math.sin(b - a), math.cos(b - a));
+    return a + d * t;
+  }
+
+  void _smoothFacing(PlayerStateModel p, double target, double dt) {
+    final d = math.atan2(math.sin(target - p.renderFacing), math.cos(target - p.renderFacing));
+    p.renderFacing += d * math.min(1.0, dt * 18);
+  }
+
+  void _updateTrail(PlayerStateModel p, double dt) {
+    final trail = p.trail;
+    for (int i = trail.length - 1; i >= 0; i--) {
+      trail[i].age += dt;
+      if (trail[i].age > kTrailLife) trail.removeAt(i);
+    }
+    if (p.bladeState != BladeCombatState.orbit) {
+      if (trail.isNotEmpty) {
+        final last = trail.last;
+        if (hypot(last.x - p.renderBladeX, last.y - p.renderBladeY) < 4) return;
+      }
+      trail.add(TrailPoint(p.renderBladeX, p.renderBladeY, 0));
+      if (trail.length > kMaxTrailPoints) trail.removeAt(0);
+    }
+  }
+
+  // ===========================================================================
+  // RENDER
+  // ===========================================================================
+
   @override
   void render(Canvas canvas) {
     super.render(canvas);
-
-    canvas.save();
+    final art = _art;
+    if (art == null) return;
+    _ensureMapArt();
 
     final halfW = size.x / 2;
     final halfH = size.y / 2;
+    final viewHalfW = halfW / zoom;
+    final viewHalfH = halfH / zoom;
 
-    // Screen Shake Offset
-    double sx = 0.0;
-    double sy = 0.0;
+    double sx = 0, sy = 0;
     if (screenShakeTimer > 0) {
       sx = (_random.nextDouble() - 0.5) * 2.0 * screenShakeMag;
       sy = (_random.nextDouble() - 0.5) * 2.0 * screenShakeMag;
     }
 
-    // Camera Clamping within World Bounds
-    final camX = math.max(halfW, math.min(kWorldWidth - halfW, cameraX));
-    final camY = math.max(halfH, math.min(kWorldHeight - halfH, cameraY));
+    // Keep the camera inside the arena (or centred if the arena is smaller)
+    final camX = kWorldWidth <= viewHalfW * 2 ? kWorldWidth / 2 : cameraX.clamp(viewHalfW, kWorldWidth - viewHalfW);
+    final camY = kWorldHeight <= viewHalfH * 2 ? kWorldHeight / 2 : cameraY.clamp(viewHalfH, kWorldHeight - viewHalfH);
 
-    canvas.translate(halfW - camX + sx, halfH - camY + sy);
+    canvas.save();
+    canvas.translate(halfW + sx, halfH + sy);
+    canvas.scale(zoom);
+    canvas.translate(-camX, -camY);
 
-    // Visible viewport bounds with margin for culling off-screen entities
-    const cullMargin = 140.0;
-    final visLeft = camX - halfW - cullMargin;
-    final visRight = camX + halfW + cullMargin;
-    final visTop = camY - halfH - cullMargin;
-    final visBottom = camY + halfH + cullMargin;
+    const margin = 120.0;
+    final visL = camX - viewHalfW - margin;
+    final visR = camX + viewHalfW + margin;
+    final visT = camY - viewHalfH - margin;
+    final visB = camY + viewHalfH + margin;
 
-    // 1. Warm Sunlit Desert / Temple Stone Tiles & Perimeter Border (cached as Picture)
-    _renderArenaFloorCached(canvas);
+    // 1. Pre-rendered arena floor
+    final floor = art.floor;
+    if (floor != null) {
+      _spritePaint.color = const Color(0xFFFFFFFF);
+      canvas.drawImageRect(floor.image, floor.src, const Rect.fromLTWH(0, 0, kWorldWidth, kWorldHeight), _spritePaint);
+    }
 
-    // 2. Central Power-Up Pads
-    _renderCentralPowerUps(canvas, visLeft, visTop, visRight, visBottom);
+    // 2. Power-ups
+    _renderPowerUps(canvas, art, visL, visT, visR, visB);
 
-    // 3. Aim Guide & Frozen Return Slot Marker
-    _renderAimAndSlotMarkers(canvas);
+    // 3. Aim guide
+    _renderAim(canvas);
 
-    // 4. Depth-Sorted 2.5D Extruded Walls, Brawlers & Puffy Bushes
-    _renderDepthSortedScene(canvas, visLeft, visTop, visRight, visBottom);
+    // 4. Depth-sorted walls, bushes and heroes
+    _renderScene(canvas, art, visL, visT, visR, visB);
 
-    // 5. Glowing Boomerang Blades & Slash Trails
-    _renderBlades(canvas, visLeft, visTop, visRight, visBottom);
+    // 5. Blades and their slash ribbons
+    _renderBlades(canvas, art, visL, visT, visR, visB);
 
-    // 6. Cartoon Particles & Floating Combat Texts
-    _renderParticles(canvas, visLeft, visTop, visRight, visBottom);
-    _renderFloatingTexts(canvas, visLeft, visTop, visRight, visBottom);
+    // 6. FX
+    _renderShockwaves(canvas);
+    _renderParticles(canvas, art);
+    _renderFloatingTexts(canvas, visL, visT, visR, visB);
 
     canvas.restore();
+
+    // 7. Screen-space grading
+    _renderVignette(canvas);
   }
 
-  // 1. Floor + Perimeter Border rendering with Picture caching (static content, drawn once)
-  void _renderArenaFloorCached(Canvas canvas) {
-    if (_floorPicture == null || _floorMapId != currentMap.id) {
-      _floorPicture?.dispose();
-      _floorPicture = _buildFloorPicture();
-      _floorMapId = currentMap.id;
-    }
-    canvas.drawPicture(_floorPicture!);
+  bool _isHiddenFromMe(PlayerStateModel p) {
+    final me = localPlayer;
+    if (identical(p, me) || !p.inBush || me == null) return false;
+    final dx = p.renderX - me.renderX;
+    final dy = p.renderY - me.renderY;
+    return dx * dx + dy * dy > 115.0 * 115.0;
   }
 
-  ui.Picture _buildFloorPicture() {
-    final recorder = ui.PictureRecorder();
-    final c = Canvas(recorder);
-    _renderArenaFloorAndGrid(c);
-    _renderPerimeterBorder(c);
-    return recorder.endRecording();
-  }
-
-  void _renderArenaFloorAndGrid(Canvas canvas) {
-    final basePaint = Paint()..color = const Color(0xFFE5C687);
-    final altPaint = Paint()..color = const Color(0xFFDBB671);
-    final groutPaint = Paint()
-      ..color = const Color(0x3892682E)
-      ..strokeWidth = 1.5
-      ..style = PaintingStyle.stroke;
-
-    const tile = kTileSize;
-    final cols = (kWorldWidth / tile).ceil();
-    final rows = (kWorldHeight / tile).ceil();
-
-    // Base background
-    canvas.drawRect(const Rect.fromLTWH(0, 0, kWorldWidth, kWorldHeight), basePaint);
-
-    for (int r = 0; r < rows; r++) {
-      for (int c = 0; c < cols; c++) {
-        final tx = c * tile;
-        final ty = r * tile;
-        if (((r + c) & 1) == 1) {
-          canvas.drawRect(Rect.fromLTWH(tx, ty, tile, tile), altPaint);
-        }
-        canvas.drawRect(Rect.fromLTWH(tx + 0.75, ty + 0.75, tile - 1.5, tile - 1.5), groutPaint);
-      }
-    }
-
-    // Center Decorative Temple Ring
-    final centerAltarFill = Paint()
-      ..color = const Color(0x8CD9B36C)
-      ..style = PaintingStyle.fill;
-    final centerAltarStroke = Paint()
-      ..color = const Color(0x5992682E)
-      ..strokeWidth = 3.0
-      ..style = PaintingStyle.stroke;
-
-    canvas.drawCircle(const Offset(kWorldWidth / 2, kWorldHeight / 2), 118.0, centerAltarFill);
-    canvas.drawCircle(const Offset(kWorldWidth / 2, kWorldHeight / 2), 118.0, centerAltarStroke);
-  }
-
-  // 2. Central Power-Up Pads (Pedestal shadow, gem body with black outline, shine & tag)
-  void _renderCentralPowerUps(Canvas canvas, double visLeft, double visTop, double visRight, double visBottom) {
+  void _renderPowerUps(Canvas canvas, GameArt art, double l, double t, double r, double b) {
     for (final p in powerUps) {
       if (!p.active) continue;
-      if (p.x < visLeft || p.x > visRight || p.y < visTop || p.y > visBottom) continue;
+      if (p.x < l || p.x > r || p.y < t || p.y > b) continue;
+      final phase = globalTime * 3.2 + p.x * 0.01;
+      final bob = math.sin(phase) * 4.0;
 
-      final bob = math.sin(globalTime * 4.5 + p.x) * 4.0;
+      // Pulsing ground glow
+      _tintPaint.colorFilter = ColorFilter.mode(p.color.withValues(alpha: 0.55 + math.sin(phase * 1.3) * 0.15), BlendMode.modulate);
+      _tintPaint.blendMode = BlendMode.plus;
+      art.glow.draw(canvas, p.x, p.y + 2, _tintPaint, 1.5);
+      _tintPaint.blendMode = BlendMode.srcOver;
 
-      // Pedestal Ring Shadow
-      canvas.drawOval(Rect.fromCenter(center: Offset(p.x, p.y + 10), width: 44, height: 28), _powerShadowPaint);
+      // Rotating dashed halo
+      _stroke
+        ..color = p.color.withValues(alpha: 0.8)
+        ..strokeWidth = 2.5;
+      final rot = globalTime * 1.6;
+      for (int i = 0; i < 6; i++) {
+        final a = rot + i * math.pi / 3;
+        canvas.drawArc(Rect.fromCircle(center: Offset(p.x, p.y + 2), radius: 27), a, 0.6, false, _stroke);
+      }
 
-      // Gem Body with Black Outline
-      _powerGemPaint.color = p.color;
-      final gemCenter = Offset(p.x, p.y + bob);
-      canvas.drawCircle(gemCenter, 17.0, _powerGemPaint);
-      canvas.drawCircle(gemCenter, 17.0, _powerStrokePaint);
-
-      // Inner Shine
-      canvas.drawCircle(Offset(p.x - 5, p.y + bob - 5), 5.0, _powerShinePaint);
-
-      // Label Tag
-      _drawOutlinedText(canvas, p.label, Offset(p.x, p.y + bob - 24), Colors.white, fontSize: 11);
+      // Shadow + gem
+      _spritePaint.color = const Color(0xFFFFFFFF);
+      art.shadow.draw(canvas, p.x, p.y + 12, _spritePaint, 0.55 - bob * 0.01);
+      art.gems[p.type]!.draw(canvas, p.x, p.y - 8 + bob, _spritePaint, 0.9);
     }
   }
 
-  // 3. Aim Guide & Frozen Return Slot Marker
-  void _renderAimAndSlotMarkers(Canvas canvas) {
-    if (localPlayer == null) return;
-    final p = localPlayer!;
+  void _renderAim(Canvas canvas) {
+    final p = localPlayer;
+    if (p == null) return;
     final spec = activeSpec;
-
     final inOrbit = p.bladeState == BladeCombatState.orbit;
-    final slotAngle = inOrbit ? p.bladeAngle : p.frozenAngle;
-    final cosA = math.cos(slotAngle);
-    final sinA = math.sin(slotAngle);
-    final slotX = p.x + cosA * p.orbitRadius;
-    final slotY = p.y + sinA * p.orbitRadius;
+    final angle = inOrbit ? p.bladeAngle : p.frozenAngle;
+    final cosA = math.cos(angle);
+    final sinA = math.sin(angle);
+    final slotX = p.renderX + cosA * p.orbitRadius;
+    final slotY = p.renderY + sinA * p.orbitRadius;
 
-    // Golden Dotted Aim Trajectory Line
-    _aimPaint.color = inOrbit ? const Color(0xB8FACC15) : const Color(0x47FACC15);
+    if (inOrbit) {
+      // Dotted throw path plus the landing marker
+      final len = spec.range - p.orbitRadius;
+      const step = 18.0;
+      final n = math.min(_aimPoints.length ~/ 2, (len / step).floor());
+      for (int i = 0; i < n; i++) {
+        final d = 20 + i * step;
+        _aimPoints[i * 2] = slotX + cosA * d;
+        _aimPoints[i * 2 + 1] = slotY + sinA * d;
+      }
+      _aimPaint.color = const Color(0xCCFFFFFF);
+      canvas.drawRawPoints(ui.PointMode.points, Float32List.sublistView(_aimPoints, 0, n * 2), _aimPaint);
 
-    final endX = p.x + cosA * spec.range;
-    final endY = p.y + sinA * spec.range;
-    _drawDashedLine(canvas, Offset(slotX, slotY), Offset(endX, endY), _aimPaint, 7.0, 7.0);
-
-    // Pulsing Frozen Slot Marker
-    if (!inOrbit) {
+      final ex = p.renderX + cosA * spec.range;
+      final ey = p.renderY + sinA * spec.range;
+      _stroke
+        ..color = const Color(0xB3FFFFFF)
+        ..strokeWidth = 3;
+      canvas.drawCircle(Offset(ex, ey), 9, _stroke);
+    } else {
       final pulse = 1.0 + math.sin(globalTime * 14.0) * 0.16;
-      final slotCenter = Offset(slotX, slotY);
-      canvas.drawCircle(slotCenter, 13.0 * pulse, _slotFillPaint);
-      canvas.drawCircle(slotCenter, 13.0 * pulse, _slotStrokePaint);
+      _fill.color = const Color(0x55FACC15);
+      canvas.drawCircle(Offset(slotX, slotY), 12.0 * pulse, _fill);
+      _stroke
+        ..color = const Color(0xFFFACC15)
+        ..strokeWidth = 2.5;
+      canvas.drawCircle(Offset(slotX, slotY), 12.0 * pulse, _stroke);
     }
   }
 
-  void _ensureWallRRectCache() {
-    if (_wallCacheMapId == currentMap.id && _wallRRectCache.isNotEmpty) return;
-    _wallRRectCache.clear();
-    const bevelH = 22.0;
-    const rad = Radius.circular(12.0);
-    const hlRad = Radius.circular(8.0);
-    for (final w in currentMap.walls) {
-      final topH = math.max(16.0, w.h - bevelH);
-      _wallRRectCache.add(_WallRRects(
-        wall: w,
-        shadow: RRect.fromRectAndRadius(Rect.fromLTWH(w.x + 5, w.y + 8, w.w, w.h + 4), rad),
-        body: RRect.fromRectAndRadius(Rect.fromLTWH(w.x, w.y, w.w, w.h), rad),
-        topFace: RRect.fromRectAndRadius(Rect.fromLTWH(w.x, w.y, w.w, topH), rad),
-        highlight: RRect.fromRectAndRadius(Rect.fromLTWH(w.x + 5, w.y + 4, w.w - 10, math.max(8.0, topH - 10)), hlRad),
-        seamStart: Offset(w.x + 3, w.y + topH),
-        seamEnd: Offset(w.x + w.w - 3, w.y + topH),
-      ));
+  void _renderScene(Canvas canvas, GameArt art, double l, double t, double r, double b) {
+    _renderables.clear();
+    final walls = currentMap.walls;
+    for (int i = 0; i < walls.length && i < art.walls.length; i++) {
+      final w = walls[i];
+      if (w.x + w.w < l || w.x > r || w.y + w.h < t || w.y > b) continue;
+      _renderables.add(_RenderItem(w.y + w.h, 0, i, null));
     }
-    _wallCacheMapId = currentMap.id;
-  }
-
-  // 4. Depth-Sorted 2.5D Scene (Walls, Bushes, Brawlers) with Viewport Culling
-  void _renderDepthSortedScene(Canvas canvas, double visLeft, double visTop, double visRight, double visBottom) {
-    _ensureWallRRectCache();
-    _renderablePool.clear();
-
-    // Walls (culled against viewport)
-    for (final wc in _wallRRectCache) {
-      final w = wc.wall;
-      if (w.x + w.w < visLeft || w.x > visRight || w.y + w.h < visTop || w.y > visBottom) continue;
-      _renderablePool.add(_RenderItem(sortY: w.y + w.h, wallCache: wc));
+    final bushes = currentMap.bushes;
+    for (int i = 0; i < bushes.length && i < art.bushes.length; i++) {
+      final bu = bushes[i];
+      if (bu.x + bu.r < l || bu.x - bu.r > r || bu.y + bu.r < t || bu.y - bu.r > b) continue;
+      _renderables.add(_RenderItem(bu.y + bu.r * 0.35, 1, i, null));
     }
-
-    // Bushes (culled against viewport)
-    for (final b in currentMap.bushes) {
-      if (b.x + b.r < visLeft || b.x - b.r > visRight || b.y + b.r < visTop || b.y - b.r > visBottom) continue;
-      _renderablePool.add(_RenderItem(sortY: b.y + b.r * 0.35, bush: b));
-    }
-
-    // Brawlers (Player & Bots, culled against viewport)
     for (final p in players.values) {
-      if (p.x < visLeft || p.x > visRight || p.y < visTop || p.y > visBottom) continue;
-      _renderablePool.add(_RenderItem(sortY: p.y, brawler: p));
+      if (p.renderX < l || p.renderX > r || p.renderY < t || p.renderY > b) continue;
+      _renderables.add(_RenderItem(p.renderY, 2, 0, p));
     }
+    _renderables.sort((a, b) => a.sortY.compareTo(b.sortY));
 
-    _renderablePool.sort((a, b) => a.sortY.compareTo(b.sortY));
-
-    for (final item in _renderablePool) {
-      if (item.wallCache != null) {
-        _renderExtrudedWall(canvas, item.wallCache!);
-      } else if (item.bush != null) {
-        _renderPuffyBush(canvas, item.bush!);
-      } else if (item.brawler != null) {
-        _renderStylizedBrawler(canvas, item.brawler!);
+    for (final item in _renderables) {
+      switch (item.kind) {
+        case 0:
+          final w = walls[item.index];
+          _spritePaint.color = const Color(0xFFFFFFFF);
+          art.walls[item.index].draw(canvas, w.x, w.y, _spritePaint);
+          break;
+        case 1:
+          _renderBush(canvas, bushes[item.index], art.bushes[item.index]);
+          break;
+        default:
+          _renderHero(canvas, art, item.player!);
       }
     }
   }
 
-  // 2.5D Extruded Wall Drawing (zero allocations per frame)
-  void _renderExtrudedWall(Canvas canvas, _WallRRects wc) {
-    canvas.drawRRect(wc.shadow, _wallShadowPaint);
-    canvas.drawRRect(wc.body, _wallFrontPaint);
-    canvas.drawRRect(wc.topFace, _wallTopFacePaint);
-    canvas.drawRRect(wc.highlight, _wallHighlightPaint);
-    canvas.drawRRect(wc.body, _wallContourPaint);
-    canvas.drawLine(wc.seamStart, wc.seamEnd, _wallSeamPaint);
-  }
-
-  // Perimeter 2.5D Slate Border Wall
-  void _renderPerimeterBorder(Canvas canvas) {
-    const t = kBoundaryPad;
-    final borderPaint = Paint()..color = const Color(0xFF64748B);
-
-    canvas.drawRect(const Rect.fromLTWH(0, 0, kWorldWidth, t), borderPaint);
-    canvas.drawRect(const Rect.fromLTWH(0, kWorldHeight - t, kWorldWidth, t), borderPaint);
-    canvas.drawRect(const Rect.fromLTWH(0, 0, t, kWorldHeight), borderPaint);
-    canvas.drawRect(const Rect.fromLTWH(kWorldWidth - t, 0, t, kWorldHeight), borderPaint);
-
-    // Top Bevel Strip
-    final topBevelPaint = Paint()..color = const Color(0xFF94A3B8);
-    canvas.drawRect(const Rect.fromLTWH(0, 0, kWorldWidth, t - 14), topBevelPaint);
-
-    // Outer Thick Black Outline
-    final contourPaint = Paint()
-      ..color = kOutlineColor
-      ..strokeWidth = 4.0
-      ..style = PaintingStyle.stroke;
-    canvas.drawRect(const Rect.fromLTWH(t, t, kWorldWidth - t * 2, kWorldHeight - t * 2), contourPaint);
-  }
-
-  // Puffy Cartoon Bushes (4-pass rendering with sway & tight saveLayer bounds)
-  void _renderPuffyBush(Canvas canvas, BushData b) {
-    final sway = b.rustle > 0.001 ? math.sin(globalTime * 14.0) * b.rustle * 4.0 : 0.0;
-    bool isPlayerInside = false;
-    if (localPlayer != null) {
-      final dx = localPlayer!.x - b.x;
-      final dy = localPlayer!.y - b.y;
-      final thresh = b.r * 0.9;
-      isPlayerInside = (dx * dx + dy * dy) < (thresh * thresh);
+  void _renderBush(Canvas canvas, BushData b, Sprite sprite) {
+    final me = localPlayer;
+    bool inside = false;
+    if (me != null) {
+      final dx = me.renderX - b.x;
+      final dy = me.renderY - b.y;
+      final th = b.r * 0.9;
+      inside = dx * dx + dy * dy < th * th;
     }
-
-    canvas.save();
-    canvas.translate(b.x + sway, b.y);
-
-    if (isPlayerInside) {
-      final r = b.r + 20.0;
-      canvas.saveLayer(Rect.fromLTRB(-r, -r, r, r), _bushAlphaLayerPaint);
-    }
-
-    // Ground Shadow
-    canvas.drawOval(Rect.fromCenter(center: const Offset(0, 10), width: b.r * 1.9, height: b.r * 1.64), _bushShadowPaint);
-
-    // 1. Outer Black Silhouette Pass
-    for (final p in b.puffs) {
-      canvas.drawCircle(Offset(p.dx, p.dy), p.r + 3.5, _bushOutlinePaint);
-    }
-
-    // 2. Base Dark Emerald Leaf Fill
-    for (final p in b.puffs) {
-      canvas.drawCircle(Offset(p.dx, p.dy + 2), p.r, _bushDarkEmeraldPaint);
-    }
-
-    // 3. Mid Vibrant Green Leaf Fill
-    for (final p in b.puffs) {
-      canvas.drawCircle(Offset(p.dx, p.dy - 2), p.r * 0.92, _bushMidGreenPaint);
-    }
-
-    // 4. Top Lime Highlight Puffs
-    for (final p in b.puffs) {
-      canvas.drawCircle(Offset(p.dx - p.r * 0.16, p.dy - p.r * 0.22), p.r * 0.52, _bushLimeHighlightPaint);
-    }
-
-    if (isPlayerInside) {
-      canvas.restore();
-    }
-    canvas.restore();
-  }
-
-  // Stylized Brawl Stars Unit (Oval shadow, chunky shoulders, helmet, visor, HP bar)
-  void _renderStylizedBrawler(Canvas canvas, PlayerStateModel ent) {
-    // Hide bots inside bushes from player view unless close
-    if (ent.id != mySessionId && ent.inBush && localPlayer != null) {
-      final dx = ent.x - localPlayer!.x;
-      final dy = ent.y - localPlayer!.y;
-      if (dx * dx + dy * dy > 115.0 * 115.0) {
-        return;
-      }
-    }
-
-    canvas.save();
-    canvas.translate(ent.x, ent.y);
-
-    if (ent.inBush) {
-      canvas.saveLayer(const Rect.fromLTWH(-46, -64, 92, 102), _brawlerAlphaLayerPaint);
-    }
-
-    // Ground Oval Drop Shadow
-    canvas.drawOval(const Rect.fromLTWH(-24, 1, 48, 30), _brawlerShadowPaint);
-
-    // Active Power Aura
-    if (ent.powerTimer > 0) {
-      canvas.drawCircle(Offset.zero, 33.0 + math.sin(globalTime * 10.0) * 2.0, _brawlerAuraPaint);
-    }
-
-    // Active Shield Ring
-    if (ent.shieldHits > 0) {
-      canvas.drawCircle(Offset.zero, 35.0, _brawlerShieldFillPaint);
-      canvas.drawCircle(Offset.zero, 35.0, _brawlerShieldStrokePaint);
-    }
-
-    final isMe = ent.id == mySessionId;
-    final isFlashing = ent.flashTimer > 0;
-    final mainColor = isFlashing ? Colors.white : (isMe ? const Color(0xFF0EA5E9) : const Color(0xFFF97316));
-    final darkTrim = isFlashing ? const Color(0xFFE2E8F0) : (isMe ? const Color(0xFF0369A1) : const Color(0xFFC2410C));
-    final crestCol = isMe ? const Color(0xFF38BDF8) : const Color(0xFFFACC15);
-
-    // Rotate body towards facing direction
-    canvas.save();
-    canvas.rotate(ent.facing);
-
-    _brawlerTrimPaint.color = darkTrim;
-    _brawlerBodyPaint.color = mainColor;
-    _brawlerCrestPaint.color = crestCol;
-
-    // Chunky Left & Right Shoulder Pads
-    canvas.drawRRect(_shoulderLeftRRect, _brawlerTrimPaint);
-    canvas.drawRRect(_shoulderLeftRRect, _brawlerStrokePaint);
-    canvas.drawRRect(_shoulderRightRRect, _brawlerTrimPaint);
-    canvas.drawRRect(_shoulderRightRRect, _brawlerStrokePaint);
-
-    // Main Torso / Helmet Circle
-    canvas.drawCircle(Offset.zero, 21.0, _brawlerBodyPaint);
-    canvas.drawCircle(Offset.zero, 21.0, _brawlerStrokePaint);
-
-    // Helmet Crest / Visor
-    canvas.drawRRect(_visorRRect, _brawlerCrestPaint);
-    canvas.drawRRect(_visorRRect, _brawlerCrestStrokePaint);
-
-    // Glossy Specular Highlight on Helmet
-    canvas.save();
-    canvas.translate(-5, -6);
-    canvas.rotate(-0.4);
-    canvas.drawOval(const Rect.fromLTWH(-6, -4, 12, 8), _brawlerShinePaint);
-    canvas.restore();
-
-    canvas.restore();
-
-    // Brawl-Style HP Bar above head
-    _drawBrawlHpBar(canvas, ent, isMe);
-
-    if (ent.inBush) {
-      canvas.restore();
-    }
-    canvas.restore();
-  }
-
-  // Rounded Brawl HP Bar (54 x 10 with backing, fill, top highlight & number)
-  void _drawBrawlHpBar(Canvas canvas, PlayerStateModel ent, bool isMe) {
-    const bw = 54.0;
-    const bh = 10.0;
-    const bx = -bw / 2;
-    const by = -42.0;
-    final ratio = (ent.hp / ent.maxHp).clamp(0.0, 1.0);
-
-    // Dark Backing
-    canvas.drawRRect(_hpBgRRect, _hpBgPaint);
-
-    // Fill Bar
-    _hpFillPaint.color = isMe ? const Color(0xFF22C55E) : const Color(0xFFEF4444);
-    if (ratio > 0) {
-      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(bx, by, math.max(6.0, bw * ratio), bh), const Radius.circular(4)), _hpFillPaint);
-    }
-
-    // Top Specular Highlight on Bar
-    canvas.drawRect(Rect.fromLTWH(bx + 2, by + 1, math.max(0.0, bw * ratio - 4), 3), _hpHlPaint);
-
-    // HP Number Readout
-    _drawOutlinedText(canvas, '${ent.hp.toInt()}', const Offset(0, by - 4), Colors.white, fontSize: 11);
-  }
-
-  // 5. Glowing Boomerang Blades & Slash Trails
-  void _renderBlades(Canvas canvas, double visLeft, double visTop, double visRight, double visBottom) {
-    for (final ent in players.values) {
-      // Hide blade if bot is in bush and in orbit
-      if (ent.id != mySessionId && ent.inBush && ent.bladeState == BladeCombatState.orbit && localPlayer != null) {
-        final dx = ent.x - localPlayer!.x;
-        final dy = ent.y - localPlayer!.y;
-        if (dx * dx + dy * dy > 115.0 * 115.0) {
-          continue;
-        }
-      }
-
-      final bladeVisible = ent.bladeX >= visLeft && ent.bladeX <= visRight && ent.bladeY >= visTop && ent.bladeY <= visBottom;
-      if (!bladeVisible && ent.bladeTrail.isEmpty) continue;
-
-      final spec = getBladeSpecById(ent.bladeId);
-
-      // Slash Ribbon Trail
-      if (ent.bladeTrail.length > 1) {
-        for (int i = 1; i < ent.bladeTrail.length; i++) {
-          final p0 = ent.bladeTrail[i - 1];
-          final p1 = ent.bladeTrail[i];
-          final alpha = (p1.life / 0.16).clamp(0.0, 1.0);
-          _bladeTrailPaint.color = spec.trailColor.withValues(alpha: alpha * 0.8);
-          _bladeTrailPaint.strokeWidth = 18.0 * alpha;
-          canvas.drawLine(Offset(p0.x, p0.y), Offset(p1.x, p1.y), _bladeTrailPaint);
-        }
-      }
-
-      if (!bladeVisible) continue;
-
-      // Stylized Cartoon Boomerang Blade Shape (using pre-built static Paths)
+    _spritePaint.color = inside ? const Color(0x8CFFFFFF) : const Color(0xFFFFFFFF);
+    if (b.rustle > 0.001) {
+      // Sway from the base like leaves being pushed
+      final sway = math.sin(globalTime * 16.0) * b.rustle * 0.08;
       canvas.save();
-      canvas.translate(ent.bladeX, ent.bladeY);
-      canvas.rotate(ent.bladeSpin);
+      canvas.translate(b.x, b.y + b.r * 0.6);
+      canvas.transform(Float64List.fromList([1, 0, 0, 0, sway, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+      sprite.draw(canvas, 0, -b.r * 0.6, _spritePaint);
+      canvas.restore();
+    } else {
+      sprite.draw(canvas, b.x, b.y, _spritePaint);
+    }
+    _spritePaint.color = const Color(0xFFFFFFFF);
+  }
 
-      _bladeEdgePaint.color = spec.edgeColor;
-      _bladeCorePaint.color = spec.bladeColor;
+  void _renderHero(Canvas canvas, GameArt art, PlayerStateModel p) {
+    if (_isHiddenFromMe(p)) return;
+    final isMe = p.id == mySessionId;
+    final x = p.renderX;
+    final y = p.renderY;
+    final alpha = p.inBush ? 0.6 : 1.0;
+    final bob = math.sin(p.walkPhase).abs() * 2.6 * p.moveAmount;
+    final squash = 1.0 + math.sin(p.walkPhase * 2) * 0.035 * p.moveAmount;
 
-      canvas.drawPath(_bladeEdgePath, _bladeEdgePaint);
-      canvas.drawPath(_bladeEdgePath, _bladeStrokePaint);
-      canvas.drawPath(_bladeCorePath, _bladeCorePaint);
+    // Ground shadow + my team marker
+    _spritePaint.color = Color.fromRGBO(255, 255, 255, alpha);
+    art.shadow.draw(canvas, x, y + 15, _spritePaint, 0.8 - bob * 0.02);
+    if (isMe) {
+      _stroke
+        ..color = const Color(0xCC38BDF8)
+        ..strokeWidth = 3;
+      canvas.drawOval(Rect.fromCenter(center: Offset(x, y + 6), width: 66, height: 46), _stroke);
+    }
 
-      // Hilt Rivet
-      canvas.drawCircle(const Offset(-8, 0), 4.0, _bladeRivetPaint);
-      canvas.drawCircle(const Offset(-8, 0), 4.0, _bladeRivetStrokePaint);
+    // Power aura
+    if (p.powerTimer > 0) {
+      _tintPaint.colorFilter = const ColorFilter.mode(Color(0xFFFF7A1A), BlendMode.modulate);
+      _tintPaint.blendMode = BlendMode.plus;
+      art.glow.draw(canvas, x, y, _tintPaint, 1.6 + math.sin(globalTime * 10) * 0.12);
+      _tintPaint.blendMode = BlendMode.srcOver;
+    }
 
+    // Body (rotates with facing) + fixed lighting overlay
+    final body = art.body(p, isMe);
+    canvas.save();
+    canvas.translate(x, y - bob);
+    canvas.rotate(p.renderFacing);
+    canvas.scale(squash, 1 / squash);
+    body.draw(canvas, 0, 0, _spritePaint);
+    if (p.flashTimer > 0) {
+      _tintPaint.colorFilter = ColorFilter.mode(
+        Color.fromRGBO(255, 255, 255, (p.flashTimer / 0.16).clamp(0.0, 1.0) * 0.9),
+        BlendMode.srcATop,
+      );
+      body.draw(canvas, 0, 0, _tintPaint);
+    }
+    canvas.restore();
+    art.bodyShade.draw(canvas, x, y - bob, _spritePaint);
+    _spritePaint.color = const Color(0xFFFFFFFF);
+
+    // Shield bubble
+    if (p.shieldHits > 0) {
+      _fill.color = const Color(0x2238BDF8);
+      canvas.drawCircle(Offset(x, y), 34, _fill);
+      _stroke
+        ..color = const Color(0xCC7DD3FC)
+        ..strokeWidth = 2.5;
+      canvas.drawCircle(Offset(x, y), 34, _stroke);
+      _stroke
+        ..color = const Color(0xFFFFFFFF)
+        ..strokeWidth = 3;
+      canvas.drawArc(Rect.fromCircle(center: Offset(x, y), radius: 34), globalTime * 3, 0.7, false, _stroke);
+    }
+
+    // Name + HP bar at constant screen size
+    canvas.save();
+    canvas.translate(x, y - 34);
+    canvas.scale(1 / zoom);
+    _drawHpBar(canvas, p, isMe);
+    canvas.restore();
+  }
+
+  void _drawHpBar(Canvas canvas, PlayerStateModel p, bool isMe) {
+    const w = 50.0;
+    const h = 8.0;
+    final ratio = (p.hp / p.maxHp).clamp(0.0, 1.0);
+    final chunk = (p.displayHp / p.maxHp).clamp(0.0, 1.0);
+
+    final bg = RRect.fromRectAndRadius(const Rect.fromLTWH(-w / 2 - 2, -h - 2, w + 4, h + 4), const Radius.circular(5));
+    _fill.color = const Color(0xE60B0F1A);
+    canvas.drawRRect(bg, _fill);
+    if (chunk > ratio) {
+      _fill.color = const Color(0xFFFFFFFF);
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(-w / 2, -h, w * chunk, h), const Radius.circular(3)), _fill);
+    }
+    if (ratio > 0) {
+      _fill.color = isMe ? const Color(0xFF34D058) : const Color(0xFFF23B3B);
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(-w / 2, -h, math.max(3.0, w * ratio), h), const Radius.circular(3)), _fill);
+      _fill.color = const Color(0x4DFFFFFF);
+      canvas.drawRect(Rect.fromLTWH(-w / 2 + 2, -h + 1, math.max(0.0, w * ratio - 4), 2.5), _fill);
+    }
+    _stroke
+      ..color = const Color(0x66000000)
+      ..strokeWidth = 1;
+    for (int i = 1; i < 4; i++) {
+      final tx = -w / 2 + w * i / 4;
+      canvas.drawLine(Offset(tx, -h), Offset(tx, 0), _stroke);
+    }
+
+    _drawOutlinedText(
+      canvas,
+      isMe ? '${p.hp.toInt()}' : p.name,
+      Offset(0, -h - 10),
+      isMe ? const Color(0xFFFFFFFF) : const Color(0xFFFFE4E4),
+      fontSize: 12,
+    );
+  }
+
+  void _renderBlades(Canvas canvas, GameArt art, double l, double t, double r, double b) {
+    for (final p in players.values) {
+      if (p.bladeState == BladeCombatState.orbit && _isHiddenFromMe(p)) continue;
+      final bx = p.renderBladeX;
+      final by = p.renderBladeY;
+      final visible = bx >= l && bx <= r && by >= t && by <= b;
+      if (!visible && p.trail.isEmpty) continue;
+      final spec = getBladeSpecById(p.bladeId);
+
+      _drawTrail(canvas, p, spec);
+      if (!visible) continue;
+
+      if (p.bladeState == BladeCombatState.orbit) {
+        // Motion arc behind the orbiting blade
+        final a = math.atan2(by - p.renderY, bx - p.renderX);
+        _stroke
+          ..color = spec.edgeColor.withValues(alpha: 0.3)
+          ..strokeWidth = 7
+          ..strokeCap = StrokeCap.round;
+        canvas.drawArc(Rect.fromCircle(center: Offset(p.renderX, p.renderY), radius: p.orbitRadius), a - 0.85, 0.75, false, _stroke);
+        _stroke.strokeCap = StrokeCap.butt;
+      }
+
+      // Glow
+      _tintPaint.colorFilter = ColorFilter.mode(
+        p.powerTimer > 0 ? const Color(0xFFFF7A1A) : spec.edgeColor.withValues(alpha: 0.7),
+        BlendMode.modulate,
+      );
+      _tintPaint.blendMode = BlendMode.plus;
+      art.glow.draw(canvas, bx, by, _tintPaint, p.bladeState == BladeCombatState.orbit ? 0.8 : 1.05);
+      _tintPaint.blendMode = BlendMode.srcOver;
+
+      canvas.save();
+      canvas.translate(bx, by);
+      canvas.rotate(p.renderBladeSpin);
+      _spritePaint.color = const Color(0xFFFFFFFF);
+      art.blade(spec).draw(canvas, 0, 0, _spritePaint, 0.95);
       canvas.restore();
     }
   }
 
-  // 6. Cartoon Star/Spark Particles & Floating Combat Numbers
-  void _renderParticles(Canvas canvas, double visLeft, double visTop, double visRight, double visBottom) {
-    for (final p in particles) {
-      if (p.x < visLeft || p.x > visRight || p.y < visTop || p.y > visBottom) continue;
-      final alpha = (p.life / p.maxLife).clamp(0.0, 1.0);
-      _particleFillPaint.color = p.color.withValues(alpha: alpha);
-      _particleStrokePaint.color = kOutlineColor.withValues(alpha: alpha);
+  void _drawTrail(Canvas canvas, PlayerStateModel p, BladeSpec spec) {
+    final pts = p.trail;
+    final n = pts.length;
+    if (n < 2) return;
+    final pos = Float32List(n * 4);
+    final cols = Int32List(n * 2);
+    final base = spec.edgeColor.toARGB32() & 0x00FFFFFF;
+    for (int i = 0; i < n; i++) {
+      final cur = pts[i];
+      final prev = pts[i == 0 ? 0 : i - 1];
+      final next = pts[i == n - 1 ? n - 1 : i + 1];
+      var dx = next.x - prev.x;
+      var dy = next.y - prev.y;
+      final len = math.max(0.001, math.sqrt(dx * dx + dy * dy));
+      dx /= len;
+      dy /= len;
+      final life = (1.0 - cur.age / kTrailLife).clamp(0.0, 1.0);
+      final along = (i + 1) / n;
+      final hw = 13.0 * along * life;
+      pos[i * 4] = cur.x - dy * hw;
+      pos[i * 4 + 1] = cur.y + dx * hw;
+      pos[i * 4 + 2] = cur.x + dy * hw;
+      pos[i * 4 + 3] = cur.y - dx * hw;
+      final a = ((along * life) * 0.75 * 255).round().clamp(0, 255);
+      cols[i * 2] = (a << 24) | base;
+      cols[i * 2 + 1] = (a << 24) | base;
+    }
+    final v = ui.Vertices.raw(ui.VertexMode.triangleStrip, pos, colors: cols);
+    canvas.drawVertices(v, BlendMode.dst, _trailPaint);
+    v.dispose();
+  }
 
-      final center = Offset(p.x, p.y);
-      final r = p.size * alpha;
-      canvas.drawCircle(center, r, _particleFillPaint);
-      canvas.drawCircle(center, r, _particleStrokePaint);
+  void _renderShockwaves(Canvas canvas) {
+    for (final s in shockwaves) {
+      final t = 1.0 - (s.life / s.maxLife);
+      final ease = 1 - (1 - t) * (1 - t);
+      _stroke
+        ..color = s.color.withValues(alpha: (1 - t) * 0.85)
+        ..strokeWidth = 6 * (1 - t) + 1;
+      canvas.drawCircle(Offset(s.x, s.y), 8 + s.maxRadius * ease, _stroke);
     }
   }
 
-  void _renderFloatingTexts(Canvas canvas, double visLeft, double visTop, double visRight, double visBottom) {
+  void _renderParticles(Canvas canvas, GameArt art) {
+    if (particles.isEmpty) return;
+    // Pass 1: additive glowing sparks; pass 2: solid debris. One draw each.
+    for (int pass = 0; pass < 2; pass++) {
+      final glowPass = pass == 0;
+      final sprite = glowPass ? art.glow : art.dot;
+      final half = sprite.w / 2;
+      int n = 0;
+      for (final p in particles) {
+        if (p.glow != glowPass) continue;
+        final lifeT = (p.life / p.maxLife).clamp(0.0, 1.0);
+        final scale = (p.size * (glowPass ? (0.5 + lifeT * 0.5) : lifeT)) / sprite.w * 2;
+        _atlasXform[n * 4] = scale;
+        _atlasXform[n * 4 + 1] = 0;
+        _atlasXform[n * 4 + 2] = p.x - half * scale;
+        _atlasXform[n * 4 + 3] = p.y - half * scale;
+        _atlasRects[n * 4] = 0;
+        _atlasRects[n * 4 + 1] = 0;
+        _atlasRects[n * 4 + 2] = sprite.w;
+        _atlasRects[n * 4 + 3] = sprite.h;
+        final a = (lifeT * 255).round().clamp(0, 255);
+        _atlasColors[n] = (a << 24) | (p.color.toARGB32() & 0x00FFFFFF);
+        n++;
+      }
+      if (n == 0) continue;
+      _atlasPaint.blendMode = glowPass ? BlendMode.plus : BlendMode.srcOver;
+      canvas.drawRawAtlas(
+        sprite.image,
+        Float32List.sublistView(_atlasXform, 0, n * 4),
+        Float32List.sublistView(_atlasRects, 0, n * 4),
+        Int32List.sublistView(_atlasColors, 0, n),
+        BlendMode.modulate,
+        null,
+        _atlasPaint,
+      );
+    }
+    _atlasPaint.blendMode = BlendMode.srcOver;
+  }
+
+  void _renderFloatingTexts(Canvas canvas, double l, double t, double r, double b) {
     for (final ft in floatingTexts) {
-      if (ft.x < visLeft || ft.x > visRight || ft.y < visTop || ft.y > visBottom) continue;
-      final alpha = (ft.life / ft.maxLife).clamp(0.0, 1.0);
-      // Quantize alpha to 10 discrete steps so TextPainter cache hits >90% of frames
-      final quantizedAlpha = (alpha * 10).round() / 10.0;
-      if (quantizedAlpha <= 0.0) continue;
-      _drawOutlinedText(canvas, ft.text, Offset(ft.x, ft.y), ft.color.withValues(alpha: quantizedAlpha), fontSize: 14);
+      if (ft.x < l || ft.x > r || ft.y < t || ft.y > b) continue;
+      final age = ft.maxLife - ft.life;
+      final alpha = (ft.life / 0.3).clamp(0.0, 1.0);
+      final q = (alpha * 8).round() / 8.0;
+      if (q <= 0) continue;
+      final pop = age < 0.12 ? 1.0 + (1 - age / 0.12) * 0.6 : 1.0;
+      canvas.save();
+      canvas.translate(ft.x, ft.y);
+      canvas.scale(pop / zoom);
+      _drawOutlinedText(canvas, ft.text, Offset.zero, ft.color.withValues(alpha: q), fontSize: ft.size);
+      canvas.restore();
     }
   }
 
-  // Helper: Draw Outlined Text with O(1) LinkedHashMap LRU TextPainter cache
-  void _drawOutlinedText(Canvas canvas, String text, Offset center, Color fill, {double fontSize = 14}) {
-    final sizeInt = fontSize.toInt();
-    final outlineKey = 'o|$text|$sizeInt';
-    final outlinePainter = _getCachedOutlinePainter(outlineKey, text, fontSize, sizeInt);
-    final ox = center.dx - outlinePainter.width / 2;
-    final oy = center.dy - outlinePainter.height / 2;
-    outlinePainter.paint(canvas, Offset(ox, oy));
+  void _renderVignette(Canvas canvas) {
+    final s = Size(size.x, size.y);
+    if (_vignettePaint == null || s != _vignetteSize) {
+      _vignetteSize = s;
+      final rect = Offset.zero & s;
+      _vignettePaint = Paint()
+        ..shader = const RadialGradient(
+          radius: 0.85,
+          colors: [Color(0x00000000), Color(0x00000000), Color(0x59000000)],
+          stops: [0.0, 0.55, 1.0],
+        ).createShader(rect);
+      _hurtPaint = Paint()
+        ..shader = const RadialGradient(
+          radius: 0.8,
+          colors: [Color(0x00FF0000), Color(0x00FF0000), Color(0xFFD10000)],
+          stops: [0.0, 0.5, 1.0],
+        ).createShader(rect);
+    }
+    final rect = Offset.zero & s;
+    canvas.drawRect(rect, _vignettePaint!);
 
-    final fillKey = 'f|$text|$sizeInt|${fill.toARGB32()}';
-    final fillPainter = _getCachedFillPainter(fillKey, text, fontSize, sizeInt, fill);
-    fillPainter.paint(canvas, Offset(center.dx - fillPainter.width / 2, center.dy - fillPainter.height / 2));
+    final me = localPlayer;
+    final lowHp = me == null ? 0.0 : (1.0 - (me.hp / me.maxHp) / 0.3).clamp(0.0, 1.0);
+    final hurt = math.max(_damageFlash * 0.55, lowHp * (0.25 + 0.12 * math.sin(globalTime * 6)));
+    if (hurt > 0.01) {
+      _hurtPaint!.color = Color.fromRGBO(0, 0, 0, hurt.clamp(0.0, 1.0));
+      canvas.drawRect(rect, _hurtPaint!);
+    }
   }
 
-  TextPainter _getCachedOutlinePainter(String key, String text, double fontSize, int sizeInt) {
+  // ===========================================================================
+  // TEXT
+  // ===========================================================================
+
+  void _drawOutlinedText(Canvas canvas, String text, Offset center, Color fill, {double fontSize = 14}) {
+    final sizeKey = (fontSize * 2).round();
+    final outline = _cachedText('o|$text|$sizeKey', text, fontSize, null);
+    outline.paint(canvas, Offset(center.dx - outline.width / 2, center.dy - outline.height / 2));
+    final body = _cachedText('f|$text|$sizeKey|${fill.toARGB32()}', text, fontSize, fill);
+    body.paint(canvas, Offset(center.dx - body.width / 2, center.dy - body.height / 2));
+  }
+
+  TextPainter _cachedText(String key, String text, double fontSize, Color? fill) {
     final cached = _textCache.remove(key);
     if (cached != null) {
-      _textCache[key] = cached; // Move to MRU end in O(1)
+      _textCache[key] = cached;
       return cached;
     }
-
-    _evictTextCacheIfNeeded();
-
-    final style = _outlineStyleCache.putIfAbsent(
-      sizeInt,
-      () => GoogleFonts.lilitaOne(
-        fontSize: fontSize,
-        foreground: Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 3.5
-          ..color = kOutlineColor,
-      ),
-    );
-
+    while (_textCache.length >= _maxTextCacheSize) {
+      _textCache.remove(_textCache.keys.first)?.dispose();
+    }
+    final style = fill == null
+        ? TextStyle(
+            fontFamily: 'LilitaOne',
+            fontSize: fontSize,
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 3.5
+              ..strokeJoin = StrokeJoin.round
+              ..color = const Color(0xFF0B0F1A),
+          )
+        : TextStyle(fontFamily: 'LilitaOne', fontSize: fontSize, color: fill);
     final tp = TextPainter(
       text: TextSpan(text: text, style: style),
       textDirection: TextDirection.ltr,
       textAlign: TextAlign.center,
     )..layout();
-
     _textCache[key] = tp;
     return tp;
   }
-
-  TextPainter _getCachedFillPainter(String key, String text, double fontSize, int sizeInt, Color fill) {
-    final cached = _textCache.remove(key);
-    if (cached != null) {
-      _textCache[key] = cached; // Move to MRU end in O(1)
-      return cached;
-    }
-
-    _evictTextCacheIfNeeded();
-
-    final baseStyle = _fillStyleCache.putIfAbsent(
-      sizeInt,
-      () => GoogleFonts.lilitaOne(fontSize: fontSize),
-    );
-
-    final tp = TextPainter(
-      text: TextSpan(text: text, style: baseStyle.copyWith(color: fill)),
-      textDirection: TextDirection.ltr,
-      textAlign: TextAlign.center,
-    )..layout();
-
-    _textCache[key] = tp;
-    return tp;
-  }
-
-  void _evictTextCacheIfNeeded() {
-    while (_textCache.length >= _maxTextCacheSize) {
-      final oldestKey = _textCache.keys.first;
-      final removed = _textCache.remove(oldestKey);
-      removed?.dispose();
-    }
-  }
-
-  // Helper: Draw Dashed Line
-  void _drawDashedLine(Canvas canvas, Offset p1, Offset p2, Paint paint, double dashWidth, double dashSpace) {
-    final dx = p2.dx - p1.dx;
-    final dy = p2.dy - p1.dy;
-    final distance = math.sqrt(dx * dx + dy * dy);
-    if (distance <= 0) return;
-
-    final unitX = dx / distance;
-    final unitY = dy / distance;
-
-    double currentDist = 0.0;
-    while (currentDist < distance) {
-      final start = Offset(p1.dx + unitX * currentDist, p1.dy + unitY * currentDist);
-      currentDist += dashWidth;
-      if (currentDist > distance) currentDist = distance;
-      final end = Offset(p1.dx + unitX * currentDist, p1.dy + unitY * currentDist);
-      canvas.drawLine(start, end, paint);
-      currentDist += dashSpace;
-    }
-  }
 }
 
-// Precomputed RRects for a static wall
-class _WallRRects {
-  final RectBox wall;
-  final RRect shadow;
-  final RRect body;
-  final RRect topFace;
-  final RRect highlight;
-  final Offset seamStart;
-  final Offset seamEnd;
-
-  const _WallRRects({
-    required this.wall,
-    required this.shadow,
-    required this.body,
-    required this.topFace,
-    required this.highlight,
-    required this.seamStart,
-    required this.seamEnd,
-  });
-}
-
-// 2.5D Depth Sorting Item
 class _RenderItem {
   final double sortY;
-  final _WallRRects? wallCache;
-  final BushData? bush;
-  final PlayerStateModel? brawler;
+  final int kind; // 0 wall, 1 bush, 2 hero
+  final int index;
+  final PlayerStateModel? player;
 
-  const _RenderItem({
-    required this.sortY,
-    this.wallCache,
-    this.bush,
-    this.brawler,
-  });
+  const _RenderItem(this.sortY, this.kind, this.index, this.player);
 }

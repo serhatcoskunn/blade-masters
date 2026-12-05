@@ -4,18 +4,26 @@ enum BladeCombatState { orbit, out, returning }
 
 enum PowerType { damage, heal, shield }
 
-class BladeTrailPoint {
-  final double x;
-  final double y;
-  double life;
-  final double maxLife;
+/// One server snapshot of a remote entity, stamped with server time (ms).
+class NetSnap {
+  double t;
+  double x;
+  double y;
+  double bladeX;
+  double bladeY;
+  double facing;
+  double bladeSpin;
 
-  BladeTrailPoint({
-    required this.x,
-    required this.y,
-    this.life = 0.16,
-    this.maxLife = 0.16,
-  });
+  NetSnap(this.t, this.x, this.y, this.bladeX, this.bladeY, this.facing, this.bladeSpin);
+}
+
+/// A point of the blade's slash ribbon (client-side visual only).
+class TrailPoint {
+  double x;
+  double y;
+  double age;
+
+  TrailPoint(this.x, this.y, this.age);
 }
 
 class PlayerStateModel {
@@ -53,13 +61,30 @@ class PlayerStateModel {
   double aiMoveX;
   double aiMoveY;
   final Set<String> hitTargets;
-  final List<BladeTrailPoint> bladeTrail;
 
-  // Local visual interpolations
+  // --- Client-side render state (what is actually drawn this frame) ---
   double renderX;
   double renderY;
-  double targetX;
-  double targetY;
+  double renderFacing;
+  double renderBladeX;
+  double renderBladeY;
+  double renderBladeSpin;
+
+  /// Smoothed on-screen speed (0..1), drives the walk bob animation.
+  double moveAmount = 0;
+  double walkPhase = 0;
+
+  /// Visual HP that drains towards [hp] (white "damage chunk" on the bar).
+  double displayHp;
+
+  /// Remote interpolation buffer (oldest first).
+  final List<NetSnap> snaps = [];
+
+  /// Slash ribbon points (newest last).
+  final List<TrailPoint> trail = [];
+
+  /// Palette slot for the body colour.
+  final int colorIndex;
 
   PlayerStateModel({
     required this.id,
@@ -96,61 +121,73 @@ class PlayerStateModel {
     this.aiMoveX = 0,
     this.aiMoveY = 0,
     Set<String>? hitTargets,
-    List<BladeTrailPoint>? bladeTrail,
-    this.renderX = 0,
-    this.renderY = 0,
-    this.targetX = 0,
-    this.targetY = 0,
   })  : hitTargets = hitTargets ?? <String>{},
-        bladeTrail = bladeTrail ?? <BladeTrailPoint>[];
+        renderX = x,
+        renderY = y,
+        renderFacing = facing,
+        renderBladeX = bladeX,
+        renderBladeY = bladeY,
+        renderBladeSpin = bladeSpin,
+        displayHp = hp,
+        colorIndex = _stableHash(id);
 
-  // Backward compatibility getter & setter
-  double get dmgTimer => powerTimer;
-  set dmgTimer(double v) => powerTimer = v;
+  static int _stableHash(String s) {
+    int h = 7;
+    for (final c in s.codeUnits) {
+      h = (h * 31 + c) & 0x7fffffff;
+    }
+    return h;
+  }
 
   factory PlayerStateModel.fromJson(Map<String, dynamic> json) {
-    BladeCombatState bState = BladeCombatState.orbit;
-    final bStr = json['bladeState']?.toString() ?? 'orbit';
-    if (bStr == 'out') {
-      bState = BladeCombatState.out;
-    } else if (bStr == 'return' || bStr == 'returning') {
-      bState = BladeCombatState.returning;
-    }
-
-    final px = (json['x'] as num?)?.toDouble() ?? 0.0;
-    final py = (json['y'] as num?)?.toDouble() ?? 0.0;
-    final isBot = json['isBot'] == true;
-
-    return PlayerStateModel(
+    final p = PlayerStateModel(
       id: json['id']?.toString() ?? '',
-      name: json['name']?.toString() ?? 'Player',
-      x: px,
-      y: py,
-      facing: (json['facing'] as num?)?.toDouble() ?? 0.0,
-      radius: (json['radius'] as num?)?.toDouble() ?? 25.0,
-      hp: (json['hp'] as num?)?.toDouble() ?? (isBot ? 105.0 : 130.0),
-      maxHp: (json['maxHp'] as num?)?.toDouble() ?? (isBot ? 105.0 : 130.0),
-      speed: (json['speed'] as num?)?.toDouble() ?? (isBot ? 185.0 : 245.0),
-      kills: (json['kills'] as num?)?.toInt() ?? 0,
-      isBot: isBot,
-      bladeId: json['bladeId']?.toString() ?? 'steel',
-      bladeState: bState,
-      bladeAngle: (json['bladeAngle'] as num?)?.toDouble() ?? 0.0,
-      bladeSpin: (json['bladeSpin'] as num?)?.toDouble() ?? 0.0,
-      bladeX: (json['bladeX'] as num?)?.toDouble() ?? 0.0,
-      bladeY: (json['bladeY'] as num?)?.toDouble() ?? 0.0,
-      frozenAngle: (json['frozenAngle'] as num?)?.toDouble() ?? 0.0,
-      orbitRadius: (json['orbitRadius'] as num?)?.toDouble() ?? 48.0,
-      powerTimer: (json['dmgTimer'] as num?)?.toDouble() ?? 0.0,
-      shieldHits: (json['shieldHits'] as num?)?.toInt() ?? 0,
-      shieldTimer: (json['shieldTimer'] as num?)?.toDouble() ?? 0.0,
-      isHidden: json['isHidden'] == true,
-      inBush: json['inBush'] == true,
-      renderX: px,
-      renderY: py,
-      targetX: px,
-      targetY: py,
+      name: json['name']?.toString() ?? 'Oyuncu',
+      isBot: json['isBot'] == true,
     );
+    p.applyJson(json);
+    p.renderX = p.x;
+    p.renderY = p.y;
+    p.renderFacing = p.facing;
+    p.renderBladeX = p.bladeX;
+    p.renderBladeY = p.bladeY;
+    p.renderBladeSpin = p.bladeSpin;
+    p.displayHp = p.hp;
+    return p;
+  }
+
+  /// Copies authoritative server values into this model.
+  void applyJson(Map<String, dynamic> json) {
+    double d(String k, double fallback) => (json[k] as num?)?.toDouble() ?? fallback;
+
+    final bStr = json['bladeState']?.toString() ?? 'orbit';
+    bladeState = bStr == 'out'
+        ? BladeCombatState.out
+        : (bStr == 'return' || bStr == 'returning')
+            ? BladeCombatState.returning
+            : BladeCombatState.orbit;
+
+    name = json['name']?.toString() ?? name;
+    x = d('x', x);
+    y = d('y', y);
+    facing = d('facing', facing);
+    radius = d('radius', radius);
+    hp = d('hp', isBot ? 105 : 130);
+    maxHp = d('maxHp', isBot ? 105 : 130);
+    speed = d('speed', isBot ? 185 : 245);
+    kills = (json['kills'] as num?)?.toInt() ?? kills;
+    bladeId = json['bladeId']?.toString() ?? bladeId;
+    bladeAngle = d('bladeAngle', bladeAngle);
+    bladeSpin = d('bladeSpin', bladeSpin);
+    bladeX = d('bladeX', bladeX);
+    bladeY = d('bladeY', bladeY);
+    frozenAngle = d('frozenAngle', frozenAngle);
+    orbitRadius = d('orbitRadius', orbitRadius);
+    powerTimer = d('dmgTimer', 0);
+    shieldHits = (json['shieldHits'] as num?)?.toInt() ?? 0;
+    shieldTimer = d('shieldTimer', 0);
+    isHidden = json['isHidden'] == true;
+    inBush = json['inBush'] == true || isHidden;
   }
 }
 
@@ -213,7 +250,10 @@ class ParticleEffect {
   final double maxLife;
   final double size;
   final Color color;
-  final bool star;
+
+  /// Glowing (additive) spark vs. solid debris chunk.
+  final bool glow;
+  final double drag;
 
   ParticleEffect({
     required this.x,
@@ -224,23 +264,26 @@ class ParticleEffect {
     required this.maxLife,
     this.size = 6.0,
     required this.color,
-    this.star = false,
+    this.glow = true,
+    this.drag = 3.0,
   });
 }
 
 class ShockwaveEffect {
   final double x;
   final double y;
-  double radius;
-  double alpha;
+  final double maxRadius;
+  double life;
+  final double maxLife;
   final Color color;
 
   ShockwaveEffect({
     required this.x,
     required this.y,
-    this.radius = 10,
-    this.alpha = 1.0,
+    required this.maxRadius,
     required this.color,
+    this.life = 0.35,
+    this.maxLife = 0.35,
   });
 }
 
@@ -249,6 +292,7 @@ class FloatingCombatText {
   double y;
   final String text;
   final Color color;
+  final double size;
   double life;
   final double maxLife;
 
@@ -257,8 +301,9 @@ class FloatingCombatText {
     required this.y,
     required this.text,
     required this.color,
-    this.life = 0.85,
-    this.maxLife = 0.85,
+    this.size = 16,
+    this.life = 0.9,
+    this.maxLife = 0.9,
   });
 }
 
@@ -271,5 +316,19 @@ class LeaderboardEntry {
     required this.name,
     required this.kills,
     required this.isMe,
+  });
+}
+
+class KillFeedEntry {
+  final String killer;
+  final String victim;
+  final bool involvesMe;
+  final double time;
+
+  KillFeedEntry({
+    required this.killer,
+    required this.victim,
+    required this.involvesMe,
+    required this.time,
   });
 }

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../game/orbit_blade_game.dart';
 import '../models/map_config.dart';
 import '../services/storage_service.dart';
@@ -39,7 +38,7 @@ class MapModalOverlay extends StatelessWidget {
               children: [
                 Text(
                   'ARENA HARİTASI SEÇ',
-                  style: GoogleFonts.lilitaOne(
+                  style: TextStyle(fontFamily: 'LilitaOne', 
                     fontSize: 22,
                     color: const Color(0xFFFACC15),
                     shadows: _brawlShadows(),
@@ -59,7 +58,7 @@ class MapModalOverlay extends StatelessWidget {
                     ),
                     child: Text(
                       'KAPAT',
-                      style: GoogleFonts.lilitaOne(
+                      style: TextStyle(fontFamily: 'LilitaOne', 
                         color: Colors.white,
                         fontSize: 14,
                         shadows: _brawlShadows(),
@@ -100,7 +99,7 @@ class MapModalOverlay extends StatelessWidget {
                             children: [
                               Text(
                                 map.name,
-                                style: GoogleFonts.lilitaOne(
+                                style: TextStyle(fontFamily: 'LilitaOne', 
                                   fontSize: 18,
                                   color: const Color(0xFF4ADE80),
                                   shadows: _brawlShadows(),
@@ -109,7 +108,7 @@ class MapModalOverlay extends StatelessWidget {
                               const SizedBox(height: 4),
                               Text(
                                 map.desc,
-                                style: GoogleFonts.nunito(
+                                style: TextStyle(fontFamily: 'Nunito', 
                                   fontSize: 12,
                                   color: const Color(0xFFCBD5E1),
                                   fontWeight: FontWeight.w700,
@@ -144,7 +143,7 @@ class MapModalOverlay extends StatelessWidget {
                             ),
                             child: Text(
                               isSelected ? 'AKTİF HARİTA' : 'HARİTAYI SEÇ',
-                              style: GoogleFonts.lilitaOne(
+                              style: TextStyle(fontFamily: 'LilitaOne', 
                                 color: Colors.white,
                                 fontSize: 13,
                                 shadows: _brawlShadows(),

@@ -21,6 +21,10 @@ export interface PlayerNetData {
   frozenAngle: number;
   dmgTimer: number;
   shieldTimer: number;
+  shieldHits?: number;
+  orbitRadius?: number;
+  speed?: number;
+  inBush?: boolean;
   isHidden: boolean;
 }
 

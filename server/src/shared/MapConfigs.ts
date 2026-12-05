@@ -190,3 +190,55 @@ export function findSafeSpawn(avoidX: number, avoidY: number): { x: number; y: n
     y: best.y + (Math.random() - 0.5) * 40,
   };
 }
+
+function distToRect(x: number, y: number, w: Rect): number {
+  const cx = Math.max(w.x, Math.min(x, w.x + w.w));
+  const cy = Math.max(w.y, Math.min(y, w.y + w.h));
+  return Math.hypot(x - cx, y - cy);
+}
+
+/**
+ * Random open spot in the middle part of the arena for a power-up: clear of
+ * walls and bushes, away from other power-ups and from players.
+ */
+export function findPowerUpSpot(
+  map: MapConfig,
+  others: { x: number; y: number }[],
+  players: { x: number; y: number }[]
+): { x: number; y: number } {
+  const minX = map.width * 0.2;
+  const maxX = map.width * 0.8;
+  const minY = map.height * 0.22;
+  const maxY = map.height * 0.78;
+  let best = { x: map.width / 2, y: map.height / 2 };
+  let bestScore = -Infinity;
+  for (let i = 0; i < 80; i++) {
+    const x = minX + Math.random() * (maxX - minX);
+    const y = minY + Math.random() * (maxY - minY);
+    let score = Infinity;
+    for (const w of map.walls) score = Math.min(score, distToRect(x, y, w) - 60);
+    for (const b of map.bushes) score = Math.min(score, Math.hypot(x - b.x, y - b.y) - b.r - 40);
+    for (const o of others) score = Math.min(score, Math.hypot(x - o.x, y - o.y) - 170);
+    for (const p of players) score = Math.min(score, Math.hypot(x - p.x, y - p.y) - 90);
+    if (score >= 0) return { x, y };
+    if (score > bestScore) {
+      bestScore = score;
+      best = { x, y };
+    }
+  }
+  return best;
+}
+
+/** Six spread-out starting points, one per player slot. */
+export function startSpawns(map: MapConfig): { x: number; y: number }[] {
+  const W = map.width;
+  const H = map.height;
+  return [
+    { x: 160, y: 170 },
+    { x: W - 160, y: H - 170 },
+    { x: W - 160, y: 170 },
+    { x: 160, y: H - 170 },
+    { x: W / 2, y: 130 },
+    { x: W / 2, y: H - 130 },
+  ];
+}

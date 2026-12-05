@@ -24,6 +24,10 @@ const double kTrailLife = 0.2;
 /// the interpolator two to three snapshots to blend between at 30 Hz.
 const double kInterpDelayMs = 100;
 
+/// Visible arena area every player gets, in world units (≈ 1150 × 560).
+const double kViewWorldW = 1150;
+const double kViewWorldH = 560;
+
 class _PredSample {
   double t;
   double x;
@@ -72,6 +76,15 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
   final ValueNotifier<List<LeaderboardEntry>> leaderboardNotifier = ValueNotifier([]);
   final ValueNotifier<List<KillFeedEntry>> killFeedNotifier = ValueNotifier([]);
   final ValueNotifier<String> connectionNotifier = ValueNotifier('');
+
+  /// Players still in the match (no respawns — last one standing wins).
+  final ValueNotifier<int> aliveNotifier = ValueNotifier(0);
+
+  /// True once the local player has been knocked out (spectating).
+  final ValueNotifier<bool> eliminatedNotifier = ValueNotifier(false);
+
+  /// Who the camera follows after we are knocked out.
+  String? _spectateId;
 
   // Input
   double joystickDx = 0.0;
@@ -137,9 +150,10 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
   @override
   void onGameResize(Vector2 size) {
     super.onGameResize(size);
-    // Show about 560 world units vertically (more on tablets): a phone in
-    // landscape now sees the whole throw range instead of a thin slice.
-    zoom = (size.y / 560).clamp(0.55, 1.35);
+    // Every screen shows the same amount of arena (same visible area in
+    // world units), whatever its size or resolution — nobody gets to see
+    // more of the map just by having a bigger display.
+    zoom = math.sqrt((size.x * size.y) / (kViewWorldW * kViewWorldH));
   }
 
   double get _floorScale {
@@ -179,7 +193,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
 
   void triggerThrow() {
     final me = localPlayer;
-    if (me == null || me.bladeState != BladeCombatState.orbit) return;
+    if (me == null || !me.alive || me.bladeState != BladeCombatState.orbit || !network.isPlaying) return;
     final angle = me.bladeAngle;
     if (!network.isOfflinePractice) {
       // Predict the throw locally so it leaves the instant the button is hit
@@ -334,6 +348,12 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       final b = buffs.join(' • ');
       if (b != buffsNotifier.value) buffsNotifier.value = b;
     }
+    int alive = 0;
+    for (final p in players.values) {
+      if (p.alive) alive++;
+    }
+    if (alive != aliveNotifier.value) aliveNotifier.value = alive;
+    if (me != null && !me.alive && !eliminatedNotifier.value) eliminatedNotifier.value = true;
 
     _updateLeaderboard();
   }
@@ -377,6 +397,19 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     me.shieldHits = sp.shieldHits;
     me.shieldTimer = sp.shieldTimer;
     me.bladeId = sp.bladeId;
+
+    if (!network.isPlaying) {
+      me.x = sp.x;
+      me.y = sp.y;
+      me.facing = sp.facing;
+      me.bladeState = sp.bladeState;
+      me.bladeAngle = sp.bladeAngle;
+      me.bladeX = sp.bladeX;
+      me.bladeY = sp.bladeY;
+      me.bladeSpin = sp.bladeSpin;
+      _predHistory.clear();
+      return;
+    }
 
     final now = network.nowMs;
     final past = _historyAt(now - network.rttMs - 16);
@@ -436,9 +469,11 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
               name: p.id == mySessionId ? 'SEN' : p.name,
               kills: p.kills,
               isMe: p.id == mySessionId,
+              alive: p.alive,
             ))
         .toList()
       ..sort((a, b) => b.kills.compareTo(a.kills));
+    board.sort((a, b) => (a.alive == b.alive) ? 0 : (a.alive ? -1 : 1));
 
     final top = board.length > 4 ? board.sublist(0, 4) : board;
     if (!top.any((e) => e.isMe)) {
@@ -450,7 +485,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     bool changed = current.length != top.length;
     if (!changed) {
       for (int i = 0; i < top.length; i++) {
-        if (current[i].name != top[i].name || current[i].kills != top[i].kills) {
+        if (current[i].name != top[i].name || current[i].kills != top[i].kills || current[i].alive != top[i].alive) {
           changed = true;
           break;
         }
@@ -544,7 +579,9 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     if (victimId == mySessionId) {
       triggerShake(14, 0.3);
       _damageFlash = 1.0;
+      _spectateId = killerId;
     }
+    victim?.trail.clear();
 
     _killFeed.add(KillFeedEntry(
       killer: killerId == mySessionId ? 'SEN' : killerName,
@@ -587,6 +624,9 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
   @override
   void update(double dt) {
     super.update(dt);
+    // Flame runs one zero-length update while the widget is being built;
+    // touching HUD notifiers then would rebuild widgets mid-build.
+    if (dt <= 0) return;
     dt = math.min(dt, 0.1);
     globalTime += dt;
 
@@ -601,12 +641,15 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     }
 
     // 1. Input (joystick + WASD / arrows)
-    double mx = joystickDx;
-    double my = joystickDy;
-    if (_pressedKeys.contains(LogicalKeyboardKey.keyW) || _pressedKeys.contains(LogicalKeyboardKey.arrowUp)) my -= 1.0;
-    if (_pressedKeys.contains(LogicalKeyboardKey.keyS) || _pressedKeys.contains(LogicalKeyboardKey.arrowDown)) my += 1.0;
-    if (_pressedKeys.contains(LogicalKeyboardKey.keyA) || _pressedKeys.contains(LogicalKeyboardKey.arrowLeft)) mx -= 1.0;
-    if (_pressedKeys.contains(LogicalKeyboardKey.keyD) || _pressedKeys.contains(LogicalKeyboardKey.arrowRight)) mx += 1.0;
+    final canAct = network.isPlaying && (localPlayer?.alive ?? false);
+    double mx = canAct ? joystickDx : 0;
+    double my = canAct ? joystickDy : 0;
+    if (canAct) {
+      if (_pressedKeys.contains(LogicalKeyboardKey.keyW) || _pressedKeys.contains(LogicalKeyboardKey.arrowUp)) my -= 1.0;
+      if (_pressedKeys.contains(LogicalKeyboardKey.keyS) || _pressedKeys.contains(LogicalKeyboardKey.arrowDown)) my += 1.0;
+      if (_pressedKeys.contains(LogicalKeyboardKey.keyA) || _pressedKeys.contains(LogicalKeyboardKey.arrowLeft)) mx -= 1.0;
+      if (_pressedKeys.contains(LogicalKeyboardKey.keyD) || _pressedKeys.contains(LogicalKeyboardKey.arrowRight)) mx += 1.0;
+    }
     final mag = hypot(mx, my);
     if (mag > 1.0) {
       mx /= mag;
@@ -636,7 +679,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       }
     } else {
       final me = localPlayer;
-      if (me != null) {
+      if (me != null && canAct) {
         if (me.flashTimer > 0) me.flashTimer = math.max(0, me.flashTimer - dt);
         ArenaSim.movePlayer(me, mx, my, dt, currentMap);
         if (me.bladeId != activeSpec.id) activeSpec = getBladeSpecById(me.bladeId);
@@ -651,6 +694,9 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
         while (_predHistory.isNotEmpty && now - _predHistory.first.t > 1500) {
           _predHistory.removeAt(0);
         }
+      } else if (me != null) {
+        // Countdown: stand still on the spawn the server gave us
+        _followSim(me, dt);
       }
 
       final renderT = network.serverNow() - kInterpDelayMs;
@@ -683,6 +729,27 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       }
       p.walkPhase += dt * 14.0 * p.moveAmount;
       _updateTrail(p, dt);
+
+      // Green sparkles while health regenerates
+      if (p.prevHp >= 0 && p.hp > p.prevHp && p.hp - p.prevHp < 15 && p.hp < p.maxHp && !_isHiddenFromMe(p)) {
+        p.regenFxTimer -= dt;
+        if (p.regenFxTimer <= 0 && particles.length < kMaxParticles) {
+          p.regenFxTimer = 0.18;
+          final a = _random.nextDouble() * math.pi * 2;
+          particles.add(ParticleEffect(
+            x: p.renderX + math.cos(a) * 18,
+            y: p.renderY + math.sin(a) * 12,
+            vx: 0,
+            vy: -45,
+            life: 0.7,
+            maxLife: 0.7,
+            size: 8,
+            color: const Color(0xFF4ADE80),
+            drag: 0.5,
+          ));
+        }
+      }
+      p.prevHp = p.hp;
     }
 
     // 4. FX
@@ -712,8 +779,27 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     }
 
     // 5. Camera: follow with a little look-ahead in the move direction
-    final me = localPlayer;
-    if (me != null) {
+    var me = localPlayer;
+    if (me != null && !me.alive) {
+      // Knocked out: watch the player who got us (or anyone still standing)
+      var target = players[_spectateId];
+      if (target == null || !target.alive) {
+        target = null;
+        for (final p in players.values) {
+          if (p.alive) {
+            target = p;
+            _spectateId = p.id;
+            break;
+          }
+        }
+      }
+      me = target;
+    }
+    if (me == null) {
+      // Matchmaking: slow cinematic pan over the arena
+      cameraX = kWorldWidth / 2 + math.sin(globalTime * 0.15) * 260;
+      cameraY = kWorldHeight / 2 + math.cos(globalTime * 0.11) * 160;
+    } else {
       final la = math.min(1.0, dt * 3.0);
       _lookX += (mx * 70 - _lookX) * la;
       _lookY += (my * 50 - _lookY) * la;
@@ -983,6 +1069,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       _renderables.add(_RenderItem(bu.y + bu.r * 0.35, 1, i, null));
     }
     for (final p in players.values) {
+      if (!p.alive) continue;
       if (p.renderX < l || p.renderX > r || p.renderY < t || p.renderY > b) continue;
       _renderables.add(_RenderItem(p.renderY, 2, 0, p));
     }
@@ -1133,6 +1220,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
 
   void _renderBlades(Canvas canvas, GameArt art, double l, double t, double r, double b) {
     for (final p in players.values) {
+      if (!p.alive) continue;
       if (p.bladeState == BladeCombatState.orbit && _isHiddenFromMe(p)) continue;
       final bx = p.renderBladeX;
       final by = p.renderBladeY;
@@ -1292,7 +1380,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     canvas.drawRect(rect, _vignettePaint!);
 
     final me = localPlayer;
-    final lowHp = me == null ? 0.0 : (1.0 - (me.hp / me.maxHp) / 0.3).clamp(0.0, 1.0);
+    final lowHp = me == null || !me.alive ? 0.0 : (1.0 - (me.hp / me.maxHp) / 0.3).clamp(0.0, 1.0);
     final hurt = math.max(_damageFlash * 0.55, lowHp * (0.25 + 0.12 * math.sin(globalTime * 6)));
     if (hurt > 0.01) {
       _hurtPaint!.color = Color.fromRGBO(0, 0, 0, hurt.clamp(0.0, 1.0));

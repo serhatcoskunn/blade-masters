@@ -576,7 +576,6 @@ class GameArt {
     }
 
     _paintCenterpiece(c, map.id);
-    _paintPowerPads(c, map.id);
 
     // Soft contact shadows under walls and bushes (ambient occlusion)
     final ao = Paint()
@@ -848,30 +847,6 @@ class GameArt {
     c.drawCircle(center, 30, Paint()..color = ringA);
     c.drawCircle(center, 30, line..strokeWidth = 2.5);
     c.drawCircle(center, 80, line);
-  }
-
-  static void _paintPowerPads(Canvas c, String mapId) {
-    final padFill = Paint()
-      ..color = mapId == 'forest'
-          ? const Color(0xFF9E9A8E)
-          : mapId == 'maze'
-              ? const Color(0xFF6B7684)
-              : const Color(0xFFC09A5E);
-    final rim = Paint()
-      ..color = const Color(0x66000000)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3;
-    final inner = Paint()
-      ..color = const Color(0x33FFFFFF)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-    for (final dx in const [-190.0, 190.0]) {
-      final o = Offset(kWorldWidth / 2 + dx, kWorldHeight / 2);
-      c.drawCircle(o.translate(0, 4), 31, Paint()..color = const Color(0x33000000));
-      c.drawCircle(o, 30, padFill);
-      c.drawCircle(o, 30, rim);
-      c.drawCircle(o, 22, inner);
-    }
   }
 
   static void _paintPerimeter(Canvas c, ArenaTheme th, math.Random rnd) {

@@ -1,4 +1,4 @@
-import { getBladeSpec, BladeSpec, BLADE_CATALOG } from '../shared/BladeCatalog';
+import { getBladeSpec, BLADE_CATALOG } from '../shared/BladeCatalog';
 import {
   getMapConfig,
   MapConfig,
@@ -6,6 +6,8 @@ import {
   bladeHitsWall,
   isInsideBush,
   findSafeSpawn,
+  findPowerUpSpot,
+  startSpawns,
   WORLD_W,
   WORLD_H,
 } from '../shared/MapConfigs';
@@ -19,21 +21,27 @@ import {
   PowerUpNetData,
 } from '../shared/NetworkTypes';
 
+// Bots look like regular players to everyone else
 const BOT_NAMES = [
-  'GölgeBıçak',
-  'FırtınaTR',
-  'EjderhaX',
-  'TitanPro',
-  'ViperTR',
-  'AteşKuşu',
-  'KayaCanavarı',
-  'SiberNinja',
-  'KurtReis',
-  'Şimşek99',
-  'HayaletBıçak',
-  'KızılBüyücü'
+  'kral_06', 'xXGolgeXx', 'Mert34', 'ayse.k', 'NinjaTR', 'efe2011', 'Zehra_77', 'Baran.exe',
+  'kurtadam', 'ShadowAli', 'Deniz_K', 'CanBey', 'BoraPro', 'elifcik', 'YusufTR', 'KaanX',
+  'melis99', 'Emir_Gamer', 'Atlas35', 'tunahan', 'SelinG', 'Kuzey.07', 'BurakGG', 'nehir_s',
 ];
-const DEFAULT_BOT_COUNT = 3;
+
+export const MAX_PLAYERS = 6;
+/** How long a room waits for real people before bots start "joining". */
+const BOT_FILL_DELAY = 5;
+const BOT_JOIN_MIN = 0.9;
+const BOT_JOIN_MAX = 2.6;
+const COUNTDOWN_SECONDS = 3;
+export const MATCH_DURATION = 180;
+/** Seconds without taking damage before health starts coming back. */
+const REGEN_DELAY = 3;
+/** Fraction of max HP regained per second (x1.6 while standing still). */
+const REGEN_RATE = 0.06;
+const POWERUP_RESPAWN = 9;
+
+export type MatchPhase = 'waiting' | 'countdown' | 'playing' | 'ended';
 
 export interface ClientConnection {
   sessionId: string;
@@ -55,6 +63,7 @@ export class EnginePlayer {
   maxHp: number = 130;
   speed: number = 245;
   kills: number = 0;
+  deaths: number = 0;
   isBot: boolean = false;
   bladeId: string = 'steel';
   dmgTimer: number = 0;
@@ -63,6 +72,11 @@ export class EnginePlayer {
   isHidden: boolean = false;
   inBush: boolean = false;
   flash: number = 0;
+  sinceDamage: number = 99;
+  /** Eliminated players stay out until the match ends (no respawn). */
+  alive: boolean = true;
+  /** 1 for the first player knocked out, 2 for the next, ... */
+  elimOrder: number = 0;
 
   blade = {
     state: 'orbit' as 'orbit' | 'out' | 'return',
@@ -74,8 +88,6 @@ export class EnginePlayer {
     dirX: 1,
     dirY: 0,
     traveled: 0,
-    rx: 48,
-    ry: 48,
     orbitRadius: 48,
     orbitSpeed: 3.4,
     throwSpeed: 680,
@@ -103,84 +115,97 @@ export class EnginePowerUp {
   respawn: number = 0;
 }
 
+let roomCounter = 0;
+
+/**
+ * One match: waits for players, fills empty slots with bots over time,
+ * counts down, plays for MATCH_DURATION and reports the standings.
+ */
 export class ArenaEngine {
+  public readonly id = `room_${++roomCounter}`;
   public mapConfig: MapConfig;
-  public matchTime: number = 180;
-  public targetBotCount: number = DEFAULT_BOT_COUNT;
+  public phase: MatchPhase = 'waiting';
+  public matchTime: number = MATCH_DURATION;
   public players = new Map<string, EnginePlayer>();
   public powerUps: EnginePowerUp[] = [];
   public clients = new Map<string, ClientConnection>();
+  /** Called once the room has no humans left (or long after it ended). */
+  public onEmpty?: () => void;
+  private elimCounter = 0;
 
-  private simTimer: any = null;
+  private simTimer: ReturnType<typeof setInterval> | null = null;
+  private nextBotIn = BOT_FILL_DELAY;
+  private countdown = COUNTDOWN_SECONDS;
+  private endedFor = 0;
+  private lobbyBroadcastTimer = 0;
+  private usedNames = new Set<string>();
 
   constructor(mapId: string = 'temple') {
     this.mapConfig = getMapConfig(mapId);
-    this.initPowerUps();
-    this.reconcileBots();
   }
 
-  private initPowerUps() {
-    this.powerUps = [
-      { id: 'pow_1', x: WORLD_W / 2, y: WORLD_H / 2, type: 'DAMAGE', active: true, respawn: 0 },
-      { id: 'pow_2', x: WORLD_W / 2 - 190, y: WORLD_H / 2, type: 'HEAL', active: true, respawn: 0 },
-      { id: 'pow_3', x: WORLD_W / 2 + 190, y: WORLD_H / 2, type: 'SHIELD', active: true, respawn: 0 },
-    ];
+  get humanCount(): number {
+    let n = 0;
+    this.players.forEach((p) => {
+      if (!p.isBot) n++;
+    });
+    return n;
   }
+
+  /** A waiting room still has a seat for a real player (bots give way). */
+  get canAcceptHuman(): boolean {
+    return this.phase === 'waiting' && this.humanCount < MAX_PLAYERS;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Clients
+  // ---------------------------------------------------------------------------
 
   public registerClient(client: ClientConnection) {
     this.clients.set(client.sessionId, client);
 
+    // A real person takes the seat of the most recently "joined" bot
+    if (this.players.size >= MAX_PLAYERS) {
+      const bots = Array.from(this.players.values()).filter((p) => p.isBot);
+      const last = bots[bots.length - 1];
+      if (last) {
+        this.players.delete(last.id);
+        this.usedNames.delete(last.name);
+      }
+    }
+
     const player = new EnginePlayer();
     player.id = client.sessionId;
-    player.name = 'SEN';
-    player.bladeId = 'steel';
-    player.isBot = false;
-    player.radius = 25;
-    player.hp = 130;
-    player.maxHp = 130;
-    player.speed = 245;
-
-    const spec = getBladeSpec(player.bladeId);
-    player.blade.rx = spec.rx;
-    player.blade.ry = spec.ry;
-    player.blade.orbitRadius = spec.orbitRadius;
-    player.blade.orbitSpeed = spec.orbitSpeed;
-    player.blade.throwSpeed = spec.throwSpeed;
-    player.blade.range = spec.range;
-    player.blade.damage = spec.damage;
-    player.blade.speedMult = spec.speedMult;
-    player.blade.bladeColor = spec.bladeColor;
-    player.blade.edgeColor = spec.edgeColor;
-
-    player.x = WORLD_W / 2;
-    player.y = WORLD_H - 180;
-    player.facing = -Math.PI / 2;
-
-    player.blade.state = 'orbit';
-    player.blade.angle = 0;
-    player.blade.frozenAngle = 0;
-    player.blade.spin = 0;
-    player.blade.x = player.x + player.blade.orbitRadius * Math.cos(player.blade.angle);
-    player.blade.y = player.y + player.blade.orbitRadius * Math.sin(player.blade.angle);
-
+    player.name = 'Oyuncu';
+    this.applyBlade(player, 'steel');
     this.players.set(client.sessionId, player);
-    if (!this.simTimer) this.startSimulation();
 
-    // Initial handshake packet
     client.send('init', {
       sessionId: client.sessionId,
       mapId: this.mapConfig.id,
       arenaSize: this.mapConfig.size,
+      maxPlayers: MAX_PLAYERS,
     });
 
-    this.reconcileBots();
+    if (!this.simTimer) this.startSimulation();
+    this.broadcastLobby();
   }
 
   public removeClient(sessionId: string) {
     this.clients.delete(sessionId);
+    const p = this.players.get(sessionId);
     this.players.delete(sessionId);
-    this.reconcileBots();
-    if (this.clients.size === 0) this.stopSimulation();
+    if (p && this.phase === 'playing' && p.alive) {
+      // Leaving mid-match counts as being knocked out
+      this.eliminate(p);
+      this.players.set(p.id, p);
+    }
+    if (this.clients.size === 0) {
+      this.stopSimulation();
+      this.onEmpty?.();
+      return;
+    }
+    this.broadcastLobby();
   }
 
   public handleMessage(sessionId: string, type: string, data: any) {
@@ -188,54 +213,29 @@ export class ArenaEngine {
     if (!player) return;
 
     if (type === 'move') {
-      const mag = Math.hypot(data?.dx || 0, data?.dy || 0);
-      if (mag > 1) {
-        player.inputDx = (data?.dx || 0) / mag;
-        player.inputDy = (data?.dy || 0) / mag;
-      } else {
-        player.inputDx = data?.dx || 0;
-        player.inputDy = data?.dy || 0;
-      }
-      if (mag > 0.05) {
-        player.facing = Math.atan2(player.inputDy, player.inputDx);
-      }
+      const dx = Number(data?.dx) || 0;
+      const dy = Number(data?.dy) || 0;
+      const mag = Math.hypot(dx, dy);
+      player.inputDx = mag > 1 ? dx / mag : dx;
+      player.inputDy = mag > 1 ? dy / mag : dy;
     } else if (type === 'throw') {
+      if (this.phase !== 'playing') return;
       const a = Number(data?.angle);
       this.throwBlade(player, Number.isFinite(a) ? a : undefined);
     } else if (type === 'join') {
-      if (data?.name) player.name = data.name.trim();
-      if (data?.botCount !== undefined) {
-        const count = parseInt(data.botCount, 10);
-        if (!isNaN(count)) {
-          this.targetBotCount = Math.max(0, Math.min(10, count));
-          this.reconcileBots();
-        }
+      if (typeof data?.name === 'string' && data.name.trim()) {
+        player.name = data.name.trim().substring(0, 16);
       }
-      if (data?.bladeId) {
-        player.bladeId = data.bladeId;
-        const spec = getBladeSpec(data.bladeId);
-        player.blade.rx = spec.rx;
-        player.blade.ry = spec.ry;
-        player.blade.orbitRadius = spec.orbitRadius;
-        player.blade.orbitSpeed = spec.orbitSpeed;
-        player.blade.throwSpeed = spec.throwSpeed;
-        player.blade.range = spec.range;
-        player.blade.damage = spec.damage;
-        player.blade.speedMult = spec.speedMult;
-        player.blade.bladeColor = spec.bladeColor;
-        player.blade.edgeColor = spec.edgeColor;
-        player.blade.x = player.x + spec.orbitRadius * Math.cos(player.blade.angle);
-        player.blade.y = player.y + spec.orbitRadius * Math.sin(player.blade.angle);
-      }
+      if (typeof data?.bladeId === 'string') this.applyBlade(player, data.bladeId);
+      this.broadcastLobby();
     } else if (type === 'tune') {
       if (data) {
-        if (data.orbitSpeed) player.blade.orbitSpeed = data.orbitSpeed;
-        if (data.throwSpeed) player.blade.throwSpeed = data.throwSpeed;
-        if (data.range) player.blade.range = data.range;
+        if (data.orbitSpeed) player.blade.orbitSpeed = Number(data.orbitSpeed) || player.blade.orbitSpeed;
+        if (data.throwSpeed) player.blade.throwSpeed = Number(data.throwSpeed) || player.blade.throwSpeed;
+        if (data.range) player.blade.range = Number(data.range) || player.blade.range;
       }
     } else if (type === 'ping') {
-      const client = this.clients.get(sessionId);
-      client?.send('pong', { clientTime: data?.t || 0, serverTime: Date.now() });
+      this.clients.get(sessionId)?.send('pong', { clientTime: data?.t || 0, serverTime: Date.now() });
     }
   }
 
@@ -243,24 +243,137 @@ export class ArenaEngine {
     if (this.clients.size === 0) return;
     const payload = JSON.stringify({ type, data });
     this.clients.forEach((c) => {
-      if (c.isOpen()) {
-        if (c.sendRaw) {
-          c.sendRaw(payload);
-        } else {
-          c.send(type, data);
-        }
-      }
+      if (!c.isOpen()) return;
+      if (c.sendRaw) c.sendRaw(payload);
+      else c.send(type, data);
     });
   }
+
+  private broadcastLobby() {
+    const names: string[] = [];
+    this.players.forEach((p) => names.push(p.name));
+    this.broadcast('lobby', {
+      phase: this.phase,
+      players: names,
+      max: MAX_PLAYERS,
+      countdown: Math.ceil(this.countdown),
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Setup helpers
+  // ---------------------------------------------------------------------------
+
+  private applyBlade(player: EnginePlayer, bladeId: string) {
+    const spec = getBladeSpec(bladeId);
+    player.bladeId = spec.id;
+    const b = player.blade;
+    b.orbitRadius = spec.orbitRadius;
+    b.orbitSpeed = spec.orbitSpeed;
+    b.throwSpeed = spec.throwSpeed;
+    b.range = spec.range;
+    b.damage = spec.damage;
+    b.speedMult = spec.speedMult;
+    b.bladeColor = spec.bladeColor;
+    b.edgeColor = spec.edgeColor;
+  }
+
+  private pickBotName(): string {
+    const free = BOT_NAMES.filter((n) => !this.usedNames.has(n));
+    const name = free.length
+      ? free[Math.floor(Math.random() * free.length)]
+      : `oyuncu${Math.floor(Math.random() * 900 + 100)}`;
+    this.usedNames.add(name);
+    return name;
+  }
+
+  private addBot(spawnNow = false) {
+    const bot = new EnginePlayer();
+    bot.id = `bot_${Math.random().toString(36).substring(2, 8)}`;
+    bot.name = this.pickBotName();
+    bot.isBot = true;
+    bot.hp = bot.maxHp = 105;
+    bot.speed = 185;
+    bot.aiTimer = 0.4 + Math.random() * 0.6;
+    const blades = BLADE_CATALOG.map((b) => b.id);
+    this.applyBlade(bot, blades[Math.floor(Math.random() * blades.length)]);
+    this.players.set(bot.id, bot);
+    if (spawnNow) this.respawnPlayer(bot);
+  }
+
+  private startMatch() {
+    this.phase = 'countdown';
+    this.countdown = COUNTDOWN_SECONDS;
+    this.matchTime = MATCH_DURATION;
+
+    this.elimCounter = 0;
+    const spots = startSpawns(this.mapConfig).sort(() => Math.random() - 0.5);
+    let i = 0;
+    this.players.forEach((p) => {
+      const s = spots[i++ % spots.length];
+      p.x = s.x;
+      p.y = s.y;
+      p.facing = Math.atan2(WORLD_H / 2 - s.y, WORLD_W / 2 - s.x);
+      p.hp = p.maxHp;
+      p.kills = 0;
+      p.deaths = 0;
+      p.alive = true;
+      p.elimOrder = 0;
+      p.inputDx = p.inputDy = 0;
+      p.blade.state = 'orbit';
+      p.blade.angle = Math.random() * Math.PI * 2;
+      p.blade.x = p.x + p.blade.orbitRadius * Math.cos(p.blade.angle);
+      p.blade.y = p.y + p.blade.orbitRadius * Math.sin(p.blade.angle);
+      resolveWallCollisions(p, this.mapConfig);
+    });
+
+    const types: PowerUpType[] = ['DAMAGE', 'HEAL', 'SHIELD'];
+    this.powerUps = [];
+    types.forEach((type, idx) => {
+      const pow = new EnginePowerUp();
+      pow.id = `pow_${idx + 1}`;
+      pow.type = type;
+      this.placePowerUp(pow);
+      this.powerUps.push(pow);
+    });
+
+    this.broadcastLobby();
+  }
+
+  private placePowerUp(pow: EnginePowerUp) {
+    const others = this.powerUps.filter((o) => o !== pow).map((o) => ({ x: o.x, y: o.y }));
+    const people = Array.from(this.players.values()).map((p) => ({ x: p.x, y: p.y }));
+    const spot = findPowerUpSpot(this.mapConfig, others, people);
+    pow.x = spot.x;
+    pow.y = spot.y;
+  }
+
+  private endMatch() {
+    this.phase = 'ended';
+    // Survivors first (most kills, then most health), then the knocked-out
+    // players from the last one standing to the first one out.
+    const results = Array.from(this.players.values())
+      .sort((a, b) => {
+        if (a.alive !== b.alive) return a.alive ? -1 : 1;
+        if (a.alive) return b.kills - a.kills || b.hp - a.hp;
+        return b.elimOrder - a.elimOrder;
+      })
+      .map((p) => ({ id: p.id, name: p.name, kills: p.kills, deaths: p.deaths, alive: p.alive }));
+    this.broadcast('match_end', { results });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Simulation loop
+  // ---------------------------------------------------------------------------
 
   private startSimulation() {
     let last = performance.now();
     this.simTimer = setInterval(() => {
       const now = performance.now();
-      // Use real elapsed time so a late timer tick does not slow the game down
+      // Real elapsed time, so a late timer tick does not slow the game down
       const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
       last = now;
-      this.update(dt);
+      this.tick(dt);
     }, 1000 / 30);
   }
 
@@ -271,90 +384,94 @@ export class ArenaEngine {
     }
   }
 
-  private reconcileBots() {
-    let humanCount = 0;
-    const botKeys: string[] = [];
-
-    this.players.forEach((p, key) => {
-      if (p.isBot) botKeys.push(key);
-      else humanCount++;
-    });
-
-    const neededBots = Math.max(0, this.targetBotCount);
-
-    while (botKeys.length > neededBots) {
-      const key = botKeys.pop();
-      if (key) this.players.delete(key);
-    }
-
-    const botBlades = BLADE_CATALOG.map((b) => b.id);
-
-    while (botKeys.length < neededBots) {
-      const idx = botKeys.length;
-      const botId = `bot_${idx}`;
-      const botName = BOT_NAMES[idx % BOT_NAMES.length];
-
-      const sp = findSafeSpawn(WORLD_W / 2, WORLD_H / 2);
-      const bKey = botBlades[idx % botBlades.length];
-      const spec = getBladeSpec(bKey);
-
-      const bot = new EnginePlayer();
-      bot.id = botId;
-      bot.name = botName;
-      bot.bladeId = bKey;
-      bot.isBot = true;
-      bot.radius = 25;
-      bot.hp = 105;
-      bot.maxHp = 105;
-      bot.speed = 185;
-      bot.kills = 0;
-      bot.x = sp.x;
-      bot.y = sp.y;
-      bot.facing = 0;
-      bot.aiTimer = 0.4 + Math.random() * 0.6;
-
-      bot.blade.rx = spec.rx;
-      bot.blade.ry = spec.ry;
-      bot.blade.orbitRadius = spec.orbitRadius;
-      bot.blade.orbitSpeed = spec.orbitSpeed;
-      bot.blade.throwSpeed = spec.throwSpeed;
-      bot.blade.range = spec.range;
-      bot.blade.damage = spec.damage;
-      bot.blade.speedMult = spec.speedMult;
-      bot.blade.bladeColor = spec.bladeColor;
-      bot.blade.edgeColor = spec.edgeColor;
-      bot.blade.state = 'orbit';
-      bot.blade.angle = Math.random() * Math.PI * 2;
-      bot.blade.frozenAngle = 0;
-      bot.blade.spin = bot.blade.angle;
-      bot.blade.x = bot.x + bot.blade.orbitRadius * Math.cos(bot.blade.angle);
-      bot.blade.y = bot.y + bot.blade.orbitRadius * Math.sin(bot.blade.angle);
-
-      resolveWallCollisions(bot, this.mapConfig);
-
-      this.players.set(botId, bot);
-      botKeys.push(botId);
+  private tick(dt: number) {
+    switch (this.phase) {
+      case 'waiting':
+        this.tickWaiting(dt);
+        break;
+      case 'countdown':
+        this.countdown -= dt;
+        if (this.countdown <= 0) {
+          this.phase = 'playing';
+          this.broadcastLobby();
+        } else {
+          this.lobbyBroadcastTimer += dt;
+          if (this.lobbyBroadcastTimer > 0.25) {
+            this.lobbyBroadcastTimer = 0;
+            this.broadcastLobby();
+          }
+        }
+        this.broadcastStateSnapshot();
+        break;
+      case 'playing':
+        this.update(dt);
+        this.matchTime = Math.max(0, this.matchTime - dt);
+        this.broadcastStateSnapshot();
+        if (this.matchTime <= 0 || this.aliveCount <= 1) this.endMatch();
+        break;
+      case 'ended':
+        this.endedFor += dt;
+        if (this.endedFor > 30) {
+          this.stopSimulation();
+          this.onEmpty?.();
+        }
+        break;
     }
   }
 
-  private respawnPlayer(player: EnginePlayer) {
-    if (player.isBot) {
-      const human = Array.from(this.players.values()).find((p) => !p.isBot);
-      const sp = findSafeSpawn(human ? human.x : WORLD_W / 2, human ? human.y : WORLD_H / 2);
-      player.x = sp.x;
-      player.y = sp.y;
-    } else {
-      const sp = findSafeSpawn(WORLD_W / 2, WORLD_H / 2);
-      player.x = sp.x;
-      player.y = sp.y;
-      player.shieldHits = 1;
+  private tickWaiting(dt: number) {
+    if (this.players.size >= MAX_PLAYERS) {
+      this.startMatch();
+      return;
     }
+    this.nextBotIn -= dt;
+    if (this.nextBotIn <= 0) {
+      this.addBot();
+      this.nextBotIn = BOT_JOIN_MIN + Math.random() * (BOT_JOIN_MAX - BOT_JOIN_MIN);
+      this.broadcastLobby();
+    }
+    this.lobbyBroadcastTimer += dt;
+    if (this.lobbyBroadcastTimer > 1) {
+      this.lobbyBroadcastTimer = 0;
+      this.broadcastLobby();
+    }
+  }
+
+  private eliminate(player: EnginePlayer) {
+    player.alive = false;
+    player.hp = 0;
+    player.deaths++;
+    player.elimOrder = ++this.elimCounter;
+    player.inputDx = player.inputDy = 0;
+    player.vx = player.vy = 0;
+    player.dmgTimer = 0;
+    player.shieldHits = 0;
+    player.blade.state = 'orbit';
+    player.blade.hitTargets.clear();
+  }
+
+  private get aliveCount(): number {
+    let n = 0;
+    this.players.forEach((p) => {
+      if (p.alive) n++;
+    });
+    return n;
+  }
+
+  private respawnPlayer(player: EnginePlayer, killer?: EnginePlayer) {
+    const avoid = killer ?? { x: WORLD_W / 2, y: WORLD_H / 2 };
+    const sp = findSafeSpawn(avoid.x, avoid.y);
+    player.x = sp.x;
+    player.y = sp.y;
     player.hp = player.maxHp;
     player.dmgTimer = 0;
     player.shieldTimer = 0;
+    player.shieldHits = player.isBot ? 0 : 1;
+    player.sinceDamage = 99;
     player.inputDx = 0;
     player.inputDy = 0;
     player.blade.state = 'orbit';
+    player.blade.hitTargets.clear();
     resolveWallCollisions(player, this.mapConfig);
   }
 
@@ -378,15 +495,12 @@ export class ArenaEngine {
   }
 
   private update(dt: number) {
-    if (this.matchTime > 0) {
-      this.matchTime = Math.max(0, this.matchTime - dt);
-    }
-
-    // 1. Power-Ups
+    // 1. Power-ups: respawn at a fresh random open spot
     this.powerUps.forEach((pow) => {
       if (!pow.active) {
         pow.respawn -= dt;
         if (pow.respawn <= 0) {
+          this.placePowerUp(pow);
           pow.active = true;
           this.broadcast('powerup_spawn', { id: pow.id, x: pow.x, y: pow.y, type: pow.type });
         }
@@ -394,42 +508,34 @@ export class ArenaEngine {
       }
 
       this.players.forEach((player) => {
-        if (!pow.active) return;
+        if (!pow.active || !player.alive) return;
         const dx = player.x - pow.x;
         const dy = player.y - pow.y;
         const pickupR = player.radius + 20;
         if (dx * dx + dy * dy <= pickupR * pickupR) {
           pow.active = false;
-          pow.respawn = 9.0;
+          pow.respawn = POWERUP_RESPAWN;
 
           if (pow.type === 'DAMAGE') player.dmgTimer = 7.0;
           else if (pow.type === 'HEAL') player.hp = Math.min(player.maxHp, player.hp + 45);
           else if (pow.type === 'SHIELD') player.shieldHits = 1;
 
-          this.broadcast('powerup', {
-            playerId: player.id,
-            type: pow.type,
-            x: pow.x,
-            y: pow.y,
-          } as PowerUpEvent);
+          this.broadcast('powerup', { playerId: player.id, type: pow.type, x: pow.x, y: pow.y } as PowerUpEvent);
         }
       });
     });
 
-    // 2. Players & Bots
-
+    // 2. Players & bots
     this.players.forEach((player) => {
+      if (!player.alive) return;
       if (player.dmgTimer > 0) player.dmgTimer = Math.max(0, player.dmgTimer - dt);
       if (player.flash > 0) player.flash = Math.max(0, player.flash - dt);
 
       let mx = 0;
       let my = 0;
-
       if (player.isBot) {
         const target = this.findBotTarget(player);
-        if (target) {
-          this.updateBotAI(player, target, dt);
-        }
+        if (target) this.updateBotAI(player, target, dt);
         mx = player.aiMoveX;
         my = player.aiMoveY;
       } else {
@@ -455,21 +561,24 @@ export class ArenaEngine {
       player.inBush = isInsideBush(player.x, player.y, this.mapConfig);
       player.isHidden = player.inBush && player.blade.state === 'orbit';
 
+      // Health slowly comes back after a few seconds without damage
+      player.sinceDamage += dt;
+      if (player.sinceDamage >= REGEN_DELAY && player.hp < player.maxHp) {
+        const still = len < 0.05 ? 1.6 : 1.0;
+        player.hp = Math.min(player.maxHp, player.hp + player.maxHp * REGEN_RATE * still * dt);
+      }
+
       this.updateBladePhysics(player, dt);
     });
-
-    // 3. Broadcast Snapshot
-    this.broadcastStateSnapshot();
   }
 
   private findBotTarget(bot: EnginePlayer): EnginePlayer | undefined {
     let best: EnginePlayer | undefined;
     let bestScore = Infinity;
     for (const p of this.players.values()) {
-      if (p.id === bot.id) continue;
+      if (p.id === bot.id || !p.alive) continue;
       const d = Math.hypot(p.x - bot.x, p.y - bot.y);
-      // Humans are 1.6x more attractive than bots
-      const score = p.isBot ? d * 1.6 : d;
+      const score = p.isBot ? d * 1.3 : d;
       if (score < bestScore) {
         bestScore = score;
         best = p;
@@ -478,10 +587,10 @@ export class ArenaEngine {
     return best;
   }
 
-  // Exact Enemy AI logic matching HTML prototype
   private updateBotAI(bot: EnginePlayer, player: EnginePlayer, dt: number) {
     bot.aiTimer -= dt;
     const canSeePlayer = !player.inBush || Math.hypot(player.x - bot.x, player.y - bot.y) < 110;
+    const lowHp = bot.hp < bot.maxHp * 0.3;
     const targetX = canSeePlayer ? player.x : WORLD_W / 2;
     const targetY = canSeePlayer ? player.y : WORLD_H / 2;
 
@@ -493,7 +602,11 @@ export class ArenaEngine {
       const strafe = (Math.random() - 0.5) * 1.3;
       const baseAngle = Math.atan2(dy, dx);
 
-      if (dist > 230) {
+      if (lowHp && dist < 320) {
+        // Back off to regenerate, like a person would
+        bot.aiMoveX = -Math.cos(baseAngle + strafe * 0.5);
+        bot.aiMoveY = -Math.sin(baseAngle + strafe * 0.5);
+      } else if (dist > 230) {
         bot.aiMoveX = Math.cos(baseAngle + strafe * 0.4);
         bot.aiMoveY = Math.sin(baseAngle + strafe * 0.4);
       } else if (dist < 145) {
@@ -505,7 +618,7 @@ export class ArenaEngine {
       }
     }
 
-    // Bots fire strictly when their orbiting blade aligns with target!
+    // Throw when the orbiting blade lines up with the target
     if (bot.blade.state === 'orbit' && canSeePlayer) {
       const dx = player.x - bot.x;
       const dy = player.y - bot.y;
@@ -513,9 +626,7 @@ export class ArenaEngine {
       if (dist < 310) {
         const desiredAngle = Math.atan2(dy, dx);
         const diff = Math.abs(Math.atan2(Math.sin(bot.blade.angle - desiredAngle), Math.cos(bot.blade.angle - desiredAngle)));
-        if (diff < 0.18) {
-          this.throwBlade(bot);
-        }
+        if (diff < 0.18) this.throwBlade(bot);
       }
     }
   }
@@ -546,59 +657,59 @@ export class ArenaEngine {
           attackerId: player.id,
           color: '#cbd5e1',
         } as HitEvent);
-      } else {
-        this.players.forEach((target) => {
-          if (target.id === player.id || target.hp <= 0 || bb.hitTargets.has(target.id)) return;
-          if (bb.state !== 'out') return;
-
-          const dx = bb.x - target.x;
-          const dy = bb.y - target.y;
-          const hitR = target.radius + 18;
-          if (dx * dx + dy * dy <= hitR * hitR) {
-            bb.hitTargets.add(target.id);
-
-            if (target.shieldHits > 0) {
-              target.shieldHits -= 1;
-              target.flash = 0.16;
-              this.broadcast('hit', {
-                x: target.x,
-                y: target.y,
-                damage: 0,
-                targetId: target.id,
-                attackerId: player.id,
-                color: '#38bdf8',
-              } as HitEvent);
-            } else {
-              const mult = player.dmgTimer > 0 ? 1.65 : 1.0;
-              const damage = Math.round(bb.damage * mult);
-              target.hp = Math.max(0, target.hp - damage);
-              target.flash = 0.16;
-
-              this.broadcast('hit', {
-                x: target.x,
-                y: target.y,
-                damage,
-                targetId: target.id,
-                attackerId: player.id,
-                color: bb.bladeColor,
-              } as HitEvent);
-
-              if (target.hp <= 0) {
-                player.kills++;
-                this.broadcast('kill', {
-                  killerId: player.id,
-                  victimId: target.id,
-                  killerName: player.name,
-                  victimName: target.name,
-                  goldAwarded: 35,
-                } as KillEvent);
-
-                this.respawnPlayer(target);
-              }
-            }
-          }
-        });
+        return;
       }
+
+      this.players.forEach((target) => {
+        if (target.id === player.id || !target.alive || target.hp <= 0 || bb.hitTargets.has(target.id)) return;
+        if (bb.state !== 'out') return;
+
+        const dx = bb.x - target.x;
+        const dy = bb.y - target.y;
+        const hitR = target.radius + 18;
+        if (dx * dx + dy * dy > hitR * hitR) return;
+
+        bb.hitTargets.add(target.id);
+        target.flash = 0.16;
+        target.sinceDamage = 0;
+
+        if (target.shieldHits > 0) {
+          target.shieldHits -= 1;
+          this.broadcast('hit', {
+            x: target.x,
+            y: target.y,
+            damage: 0,
+            targetId: target.id,
+            attackerId: player.id,
+            color: '#38bdf8',
+          } as HitEvent);
+          return;
+        }
+
+        const mult = player.dmgTimer > 0 ? 1.65 : 1.0;
+        const damage = Math.round(bb.damage * mult);
+        target.hp = Math.max(0, target.hp - damage);
+        this.broadcast('hit', {
+          x: target.x,
+          y: target.y,
+          damage,
+          targetId: target.id,
+          attackerId: player.id,
+          color: bb.edgeColor,
+        } as HitEvent);
+
+        if (target.hp <= 0) {
+          player.kills++;
+          this.eliminate(target);
+          this.broadcast('kill', {
+            killerId: player.id,
+            victimId: target.id,
+            killerName: player.name,
+            victimName: target.name,
+            goldAwarded: 35,
+          } as KillEvent);
+        }
+      });
     } else if (bb.state === 'return') {
       bb.spin += 18 * dt;
       const slotX = player.x + bb.orbitRadius * Math.cos(bb.frozenAngle);
@@ -623,29 +734,33 @@ export class ArenaEngine {
 
   private broadcastStateSnapshot() {
     if (this.clients.size === 0) return;
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
     const playersList: PlayerNetData[] = [];
 
     this.players.forEach((p) => {
       playersList.push({
         id: p.id,
         name: p.name,
-        x: Math.round(p.x * 10) / 10,
-        y: Math.round(p.y * 10) / 10,
-        facing: Math.round(p.facing * 1000) / 1000,
+        x: r1(p.x),
+        y: r1(p.y),
+        facing: r3(p.facing),
         radius: p.radius,
-        hp: p.hp,
+        hp: r1(p.hp),
         maxHp: p.maxHp,
         kills: p.kills,
-        isBot: p.isBot,
+        // Bots are presented as regular players
+        isBot: false,
+        alive: p.alive,
         bladeId: p.bladeId,
         bladeState: p.blade.state,
-        bladeAngle: Math.round(p.blade.angle * 1000) / 1000,
-        bladeSpin: Math.round(p.blade.spin * 1000) / 1000,
-        bladeX: Math.round(p.blade.x * 10) / 10,
-        bladeY: Math.round(p.blade.y * 10) / 10,
-        frozenAngle: Math.round(p.blade.frozenAngle * 1000) / 1000,
-        dmgTimer: Math.round(p.dmgTimer * 10) / 10,
-        shieldTimer: Math.round(p.shieldTimer * 10) / 10,
+        bladeAngle: r3(p.blade.angle),
+        bladeSpin: r3(p.blade.spin),
+        bladeX: r1(p.blade.x),
+        bladeY: r1(p.blade.y),
+        frozenAngle: r3(p.blade.frozenAngle),
+        dmgTimer: r1(p.dmgTimer),
+        shieldTimer: r1(p.shieldTimer),
         shieldHits: p.shieldHits,
         orbitRadius: p.blade.orbitRadius,
         speed: p.speed,
@@ -657,19 +772,16 @@ export class ArenaEngine {
     const powerUpsList: PowerUpNetData[] = [];
     this.powerUps.forEach((pow) => {
       if (!pow.active) return;
-      powerUpsList.push({
-        id: pow.id,
-        x: Math.round(pow.x * 10) / 10,
-        y: Math.round(pow.y * 10) / 10,
-        type: pow.type,
-      });
+      powerUpsList.push({ id: pow.id, x: r1(pow.x), y: r1(pow.y), type: pow.type });
     });
 
-    const snapshot: StateSnapshot = {
+    const snapshot: StateSnapshot & { phase: MatchPhase; countdown: number } = {
       t: Date.now(),
       players: playersList,
       powerUps: powerUpsList,
-      matchTime: Math.round(this.matchTime),
+      matchTime: Math.ceil(this.matchTime),
+      phase: this.phase,
+      countdown: Math.ceil(this.countdown),
     };
 
     this.broadcast('sync', snapshot);

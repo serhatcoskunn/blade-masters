@@ -4,6 +4,33 @@ enum BladeCombatState { orbit, out, returning }
 
 enum PowerType { damage, heal, shield }
 
+enum MatchPhase { connecting, waiting, countdown, playing, ended }
+
+MatchPhase parseMatchPhase(String? s) {
+  switch (s) {
+    case 'waiting':
+      return MatchPhase.waiting;
+    case 'countdown':
+      return MatchPhase.countdown;
+    case 'playing':
+      return MatchPhase.playing;
+    case 'ended':
+      return MatchPhase.ended;
+    default:
+      return MatchPhase.connecting;
+  }
+}
+
+class MatchResult {
+  final String id;
+  final String name;
+  final int kills;
+  final int deaths;
+  final bool alive;
+
+  const MatchResult({required this.id, required this.name, required this.kills, required this.deaths, this.alive = true});
+}
+
 /// One server snapshot of a remote entity, stamped with server time (ms).
 class NetSnap {
   double t;
@@ -61,6 +88,18 @@ class PlayerStateModel {
   double aiMoveX;
   double aiMoveY;
   final Set<String> hitTargets;
+
+  /// Seconds since this entity last took a hit (drives HP regeneration).
+  double sinceDamage = 99;
+  int deathCount = 0;
+
+  /// False once knocked out — there is no respawn within a match.
+  bool alive = true;
+  int elimOrder = 0;
+
+  /// Client visuals for health regeneration sparkles.
+  double prevHp = -1;
+  double regenFxTimer = 0;
 
   // --- Client-side render state (what is actually drawn this frame) ---
   double renderX;
@@ -187,14 +226,15 @@ class PlayerStateModel {
     shieldHits = (json['shieldHits'] as num?)?.toInt() ?? 0;
     shieldTimer = d('shieldTimer', 0);
     isHidden = json['isHidden'] == true;
+    alive = json['alive'] != false;
     inBush = json['inBush'] == true || isHidden;
   }
 }
 
 class PowerUpStateModel {
   final String id;
-  final double x;
-  final double y;
+  double x;
+  double y;
   final PowerType type;
   final String label;
   final Color color;
@@ -311,11 +351,13 @@ class LeaderboardEntry {
   final String name;
   final int kills;
   final bool isMe;
+  final bool alive;
 
   LeaderboardEntry({
     required this.name,
     required this.kills,
     required this.isMe,
+    this.alive = true,
   });
 }
 

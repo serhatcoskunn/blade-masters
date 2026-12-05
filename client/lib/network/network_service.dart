@@ -17,6 +17,16 @@ typedef OnHitCallback = void Function(double x, double y, double damage, String 
 typedef OnKillCallback = void Function(String killerId, String victimId, String killerName, String victimName, int gold);
 typedef OnPowerUpCallback = void Function(String playerId, PowerType type, double x, double y);
 
+const int kMaxPlayers = 6;
+const int kMatchDuration = 180;
+
+/// Names used for practice-mode opponents (they look like real players).
+const List<String> kBotNames = [
+  'kral_06', 'xXGolgeXx', 'Mert34', 'ayse.k', 'NinjaTR', 'efe2011', 'Zehra_77', 'Baran.exe',
+  'kurtadam', 'ShadowAli', 'Deniz_K', 'CanBey', 'BoraPro', 'elifcik', 'YusufTR', 'KaanX',
+  'melis99', 'Emir_Gamer', 'Atlas35', 'tunahan', 'SelinG', 'Kuzey.07', 'BurakGG', 'nehir_s',
+];
+
 class NetworkService {
   WebSocketChannel? _channel;
   StreamSubscription? _sub;
@@ -25,6 +35,7 @@ class NetworkService {
   bool _isOfflinePractice = false;
   String _mySessionId = 'local_player';
   String? _serverMapId;
+  int _connectGen = 0;
 
   // Callbacks
   OnStateSyncCallback? onStateSync;
@@ -33,6 +44,13 @@ class NetworkService {
   OnPowerUpCallback? onPowerUp;
   VoidCallback? onConnected;
   VoidCallback? onDisconnected;
+
+  // --- Match state (drives matchmaking, countdown and results screens) ---
+  final ValueNotifier<MatchPhase> phase = ValueNotifier(MatchPhase.connecting);
+  final ValueNotifier<List<String>> lobbyPlayers = ValueNotifier(const []);
+  final ValueNotifier<int> countdown = ValueNotifier(3);
+  final ValueNotifier<int> matchTimeLeft = ValueNotifier(kMatchDuration);
+  final ValueNotifier<List<MatchResult>?> results = ValueNotifier(null);
 
   // --- Timing (local monotonic clock in ms) ---
   final Stopwatch _clock = Stopwatch()..start();
@@ -49,14 +67,20 @@ class NetworkService {
   final List<PlayerStateModel> _simPlayers = [];
   final List<PowerUpStateModel> _simPowerUps = [];
   MapConfigData _activeMap = kMapConfigs[0];
-  double _simMatchTimeElapsed = 0.0;
   final math.Random _random = math.Random();
   double _offlineInputDx = 0.0;
   double _offlineInputDy = 0.0;
+  String _offlineName = 'SEN';
+  String _offlineBlade = 'steel';
+  double _offWaitTimer = 0;
+  double _offCountdown = 3;
+  double _offMatchTime = kMatchDuration.toDouble();
+  int _offElimCounter = 0;
 
   bool get isConnected => _isConnected;
   bool get isOfflinePractice => _isOfflinePractice;
   String get mySessionId => _mySessionId;
+  bool get isPlaying => phase.value == MatchPhase.playing;
 
   /// Map the server put us on (online) or the practice map (offline).
   String? get activeMapId => _isOfflinePractice ? _activeMap.id : _serverMapId;
@@ -64,14 +88,23 @@ class NetworkService {
   /// Converts the local clock to the server timeline.
   double serverNow() => nowMs - (_clockOffset ?? 0);
 
+  void _resetMatchState() {
+    phase.value = MatchPhase.connecting;
+    lobbyPlayers.value = const [];
+    countdown.value = 3;
+    matchTimeLeft.value = kMatchDuration;
+    results.value = null;
+  }
+
   Future<bool> connect({
     required String serverUrl,
     required String playerName,
     required String bladeId,
     required String mapId,
-    int botCount = 3,
   }) async {
     disconnect();
+    _resetMatchState();
+    final gen = ++_connectGen;
     _activeMap = getMapConfigById(mapId);
     _serverMapId = null;
     _clockOffset = null;
@@ -100,6 +133,10 @@ class NetworkService {
     }
 
     final completer = Completer<bool>();
+    void fallback() {
+      if (gen != _connectGen || _isOfflinePractice) return;
+      _fallbackToOfflineSimulation(playerName, bladeId, mapId);
+    }
 
     try {
       final uri = Uri.parse('$wsUrl/arena?map=${Uri.encodeQueryComponent(mapId)}');
@@ -114,48 +151,39 @@ class NetworkService {
             _isConnected = true;
             _isOfflinePractice = false;
             onConnected?.call();
-
-            send('join', {
-              'name': playerName,
-              'bladeId': bladeId,
-              'mapId': mapId,
-              'botCount': botCount,
-            });
+            send('join', {'name': playerName, 'bladeId': bladeId, 'mapId': mapId});
             _startPing();
           }
           _handleServerMessage(message);
-          // Wait for the init packet so the game knows its session and map
           if (_serverMapId != null && !completer.isCompleted) completer.complete(true);
         },
         onError: (err) {
           debugPrint('[NetworkService] WebSocket error: $err');
-          if (!_isOfflinePractice) {
-            _fallbackToOfflineSimulation(playerName, bladeId, mapId, botCount);
-          }
+          fallback();
           if (!completer.isCompleted) completer.complete(true);
         },
         onDone: () {
           debugPrint('[NetworkService] WebSocket disconnected');
-          final wasOnline = _isConnected && !_isOfflinePractice;
-          if (wasOnline) {
-            // Keep the player in the game instead of freezing the arena
-            _fallbackToOfflineSimulation(playerName, bladeId, mapId, botCount);
-            onDisconnected?.call();
+          final midGame = _isConnected && !_isOfflinePractice && phase.value != MatchPhase.ended;
+          _isConnected = false;
+          if (midGame) onDisconnected?.call();
+          if (!completer.isCompleted) {
+            fallback();
+            completer.complete(true);
           }
-          if (!completer.isCompleted) completer.complete(true);
         },
       );
 
       Timer(const Duration(milliseconds: 2500), () {
         if (!completer.isCompleted) {
           debugPrint('[NetworkService] Server not reached, starting practice arena');
-          _fallbackToOfflineSimulation(playerName, bladeId, mapId, botCount);
+          fallback();
           completer.complete(true);
         }
       });
     } catch (e) {
       debugPrint('[NetworkService] Connect exception: $e');
-      _fallbackToOfflineSimulation(playerName, bladeId, mapId, botCount);
+      fallback();
       if (!completer.isCompleted) completer.complete(true);
     }
 
@@ -192,6 +220,11 @@ class NetworkService {
             _clockOffset = off + (sample - off) * 0.02;
           }
 
+          final ph = data['phase'];
+          if (ph is String) _setPhase(parseMatchPhase(ph));
+          final cd = (data['countdown'] as num?)?.toInt();
+          if (cd != null) countdown.value = cd;
+
           final playersList = <PlayerStateModel>[];
           final pl = data['players'];
           if (pl is List) {
@@ -207,17 +240,51 @@ class NetworkService {
             }
           }
           final matchTime = (data['matchTime'] as num?)?.toInt() ?? 0;
+          matchTimeLeft.value = matchTime;
           onStateSync?.call(playersList, powerUpsList, matchTime, serverT);
+          break;
+        case 'lobby':
+          final names = <String>[];
+          final pl = data['players'];
+          if (pl is List) {
+            for (final n in pl) {
+              names.add(n.toString());
+            }
+          }
+          lobbyPlayers.value = names;
+          final cd = (data['countdown'] as num?)?.toInt();
+          if (cd != null) countdown.value = cd;
+          _setPhase(parseMatchPhase(data['phase']?.toString()));
+          break;
+        case 'match_end':
+          final list = <MatchResult>[];
+          final rs = data['results'];
+          if (rs is List) {
+            for (final r in rs) {
+              if (r is Map) {
+                list.add(MatchResult(
+                  id: r['id']?.toString() ?? '',
+                  name: r['name']?.toString() ?? '',
+                  kills: (r['kills'] as num?)?.toInt() ?? 0,
+                  deaths: (r['deaths'] as num?)?.toInt() ?? 0,
+                  alive: r['alive'] != false,
+                ));
+              }
+            }
+          }
+          results.value = list;
+          _setPhase(MatchPhase.ended);
           break;
         case 'init':
           _mySessionId = data['sessionId']?.toString() ?? _mySessionId;
           _serverMapId = data['mapId']?.toString() ?? _activeMap.id;
+          if (phase.value == MatchPhase.connecting) _setPhase(MatchPhase.waiting);
           break;
         case 'pong':
           final sent = (data['clientTime'] as num?)?.toDouble();
           if (sent != null) {
-            final sample = (nowMs - sent).clamp(1.0, 2000.0);
-            rttMs = rttMs * 0.75 + sample * 0.25;
+            final s = (nowMs - sent).clamp(1.0, 2000.0);
+            rttMs = rttMs * 0.75 + s * 0.25;
           }
           break;
         case 'hit':
@@ -257,6 +324,12 @@ class NetworkService {
     }
   }
 
+  void _setPhase(MatchPhase p) {
+    // Never go backwards once a match has ended
+    if (phase.value == MatchPhase.ended && p != MatchPhase.ended) return;
+    if (phase.value != p) phase.value = p;
+  }
+
   void sendMove(double dx, double dy) {
     if (_isOfflinePractice) {
       _offlineInputDx = dx;
@@ -270,7 +343,7 @@ class NetworkService {
   void sendThrow(double angle) {
     if (_isOfflinePractice) {
       final me = _localSimPlayer;
-      if (me != null) ArenaSim.throwBlade(me, angle);
+      if (me != null && isPlaying) ArenaSim.throwBlade(me, angle);
     } else if (_isConnected) {
       send('throw', {'angle': _round3(angle)});
     }
@@ -289,6 +362,7 @@ class NetworkService {
   }
 
   void disconnect() {
+    _connectGen++;
     _pingTimer?.cancel();
     _pingTimer = null;
     _sub?.cancel();
@@ -302,7 +376,7 @@ class NetworkService {
   }
 
   // ===========================================================================
-  // LOCAL OFFLINE PRACTICE SIMULATION (ticked from the game loop)
+  // LOCAL OFFLINE PRACTICE (same flow as the server: wait → fill → play → end)
   // ===========================================================================
 
   PlayerStateModel? get _localSimPlayer {
@@ -312,123 +386,152 @@ class NetworkService {
     return null;
   }
 
-  void _fallbackToOfflineSimulation(String playerName, String bladeId, String mapId, [int botCount = 3]) {
+  void _fallbackToOfflineSimulation(String playerName, String bladeId, String mapId) {
     disconnect();
     _isOfflinePractice = true;
     _isConnected = true;
     _mySessionId = 'local_player';
     _activeMap = getMapConfigById(mapId);
-    _simMatchTimeElapsed = 0.0;
+    _offlineName = playerName.isEmpty ? 'SEN' : playerName;
+    _offlineBlade = bladeId;
     _offlineInputDx = 0;
     _offlineInputDy = 0;
+    _offWaitTimer = 2.0;
+    _offCountdown = 3;
+    _offMatchTime = kMatchDuration.toDouble();
     _simPlayers.clear();
     _simPowerUps.clear();
-
     for (final b in _activeMap.bushes) {
       b.rustle = 0.0;
     }
 
-    final me = PlayerStateModel(
-      id: _mySessionId,
-      name: playerName.isEmpty ? 'SEN' : playerName,
-      x: kWorldWidth / 2,
-      y: kWorldHeight - 180,
-      facing: -math.pi / 2,
-      radius: 25,
-      hp: 130,
-      maxHp: 130,
-      speed: 245,
-      bladeId: bladeId,
-      bladeX: kWorldWidth / 2 + 48,
-      bladeY: kWorldHeight - 180,
-      orbitRadius: getBladeSpecById(bladeId).orbitRadius,
-    );
-    _simPlayers.add(me);
-
-    final botBlades = ['steel', 'crimson', 'emerald', 'lightning'];
-    final botNames = [
-      'Gölge Bıçak',
-      'Fırtına TR',
-      'Ejderha X',
-      'Titan Pro',
-      'Viper TR',
-      'Ateş Kuşu',
-      'Kaya Canavarı',
-      'Siber Ninja',
-      'Kurt Reis',
-      'Şimşek 99',
-    ];
-
-    final effectiveBotCount = botCount.clamp(0, 10);
-    for (int i = 0; i < effectiveBotCount; i++) {
-      final sp = findSafeSpawn(me.x, me.y, _random);
-      final bAngle = _random.nextDouble() * math.pi * 2;
-      _simPlayers.add(PlayerStateModel(
-        id: 'bot_$i',
-        name: botNames[i % botNames.length],
-        x: sp.dx,
-        y: sp.dy,
-        radius: 25,
-        hp: 105,
-        maxHp: 105,
-        speed: 185,
-        isBot: true,
-        bladeId: botBlades[i % botBlades.length],
-        bladeAngle: bAngle,
-        bladeSpin: bAngle,
-        bladeX: sp.dx + math.cos(bAngle) * 48,
-        bladeY: sp.dy + math.sin(bAngle) * 48,
-        orbitRadius: 48,
-        aiThinkTimer: 0.4 + _random.nextDouble() * 0.6,
-      ));
-    }
-
-    _simPowerUps.addAll([
-      PowerUpStateModel(
-        id: 'pow_1',
-        x: kWorldWidth / 2,
-        y: kWorldHeight / 2,
-        type: PowerType.damage,
-        label: '2X GÜÇ',
-        color: const Color(0xFFF97316),
-      ),
-      PowerUpStateModel(
-        id: 'pow_2',
-        x: kWorldWidth / 2 - 190,
-        y: kWorldHeight / 2,
-        type: PowerType.heal,
-        label: '+45 CAN',
-        color: const Color(0xFF22C55E),
-      ),
-      PowerUpStateModel(
-        id: 'pow_3',
-        x: kWorldWidth / 2 + 190,
-        y: kWorldHeight / 2,
-        type: PowerType.shield,
-        label: 'KALKAN',
-        color: const Color(0xFF38BDF8),
-      ),
-    ]);
-
+    lobbyPlayers.value = [_offlineName];
+    countdown.value = 3;
+    matchTimeLeft.value = kMatchDuration;
+    _setPhase(MatchPhase.waiting);
     onConnected?.call();
   }
 
-  /// Advances the practice arena by exactly one display frame (split into
-  /// sub-steps of at most 1/60 s), so motion is smooth at 60, 90 or 120 Hz.
+  void _startOfflineMatch() {
+    _offElimCounter = 0;
+    final spots = List.of(startSpawns())..shuffle(_random);
+    final names = lobbyPlayers.value;
+    const blades = ['steel', 'crimson', 'emerald', 'lightning'];
+    _simPlayers.clear();
+    for (int i = 0; i < names.length; i++) {
+      final s = spots[i % spots.length];
+      final isMe = i == 0;
+      final angle = _random.nextDouble() * math.pi * 2;
+      final p = PlayerStateModel(
+        id: isMe ? _mySessionId : 'bot_$i',
+        name: names[i],
+        x: s.dx,
+        y: s.dy,
+        facing: math.atan2(kWorldHeight / 2 - s.dy, kWorldWidth / 2 - s.dx),
+        hp: isMe ? 130 : 105,
+        maxHp: isMe ? 130 : 105,
+        speed: isMe ? 245 : 185,
+        isBot: !isMe,
+        bladeId: isMe ? _offlineBlade : blades[_random.nextInt(blades.length)],
+        bladeAngle: angle,
+        bladeSpin: angle,
+        orbitRadius: isMe ? getBladeSpecById(_offlineBlade).orbitRadius : 48,
+        aiThinkTimer: 0.4 + _random.nextDouble() * 0.6,
+      );
+      p.bladeX = p.x + math.cos(angle) * p.orbitRadius;
+      p.bladeY = p.y + math.sin(angle) * p.orbitRadius;
+      p.renderX = p.x;
+      p.renderY = p.y;
+      _simPlayers.add(p);
+    }
+
+    _simPowerUps.clear();
+    for (final def in const [
+      (PowerType.damage, '2X GÜÇ', Color(0xFFF97316)),
+      (PowerType.heal, '+45 CAN', Color(0xFF22C55E)),
+      (PowerType.shield, 'KALKAN', Color(0xFF38BDF8)),
+    ]) {
+      final pow = PowerUpStateModel(id: 'pow_${def.$1.index}', x: 0, y: 0, type: def.$1, label: def.$2, color: def.$3);
+      _placePowerUp(pow);
+      _simPowerUps.add(pow);
+    }
+  }
+
+  void _placePowerUp(PowerUpStateModel pow) {
+    final others = [
+      for (final o in _simPowerUps)
+        if (!identical(o, pow)) Offset(o.x, o.y),
+    ];
+    final people = [for (final p in _simPlayers) Offset(p.x, p.y)];
+    final spot = findPowerUpSpot(_activeMap, others, people, _random);
+    pow.x = spot.dx;
+    pow.y = spot.dy;
+  }
+
+  /// Advances the practice match by one display frame (split into sub-steps
+  /// of at most 1/60 s), so motion is smooth at 60, 90 or 120 Hz.
   void tickOffline(double dt) {
     if (!_isOfflinePractice) return;
     final total = math.min(dt, 0.1);
-    final steps = math.max(1, (total * 60).ceil());
-    final step = total / steps;
-    for (int i = 0; i < steps; i++) {
-      _stepOffline(step);
+
+    switch (phase.value) {
+      case MatchPhase.connecting:
+      case MatchPhase.waiting:
+        _offWaitTimer -= total;
+        if (_offWaitTimer <= 0) {
+          final names = List.of(lobbyPlayers.value);
+          if (names.length < kMaxPlayers) {
+            final free = kBotNames.where((n) => !names.contains(n)).toList();
+            names.add(free[_random.nextInt(free.length)]);
+            lobbyPlayers.value = names;
+            _offWaitTimer = 0.7 + _random.nextDouble() * 1.4;
+          }
+          if (names.length >= kMaxPlayers) {
+            _startOfflineMatch();
+            _offCountdown = 3;
+            countdown.value = 3;
+            _setPhase(MatchPhase.countdown);
+          }
+        }
+        return;
+      case MatchPhase.countdown:
+        _offCountdown -= total;
+        countdown.value = math.max(1, _offCountdown.ceil());
+        if (_offCountdown <= 0) _setPhase(MatchPhase.playing);
+        break;
+      case MatchPhase.playing:
+        final steps = math.max(1, (total * 60).ceil());
+        final step = total / steps;
+        for (int i = 0; i < steps; i++) {
+          _stepOffline(step);
+        }
+        _offMatchTime = math.max(0, _offMatchTime - total);
+        matchTimeLeft.value = _offMatchTime.ceil();
+        if (_offMatchTime <= 0 || _simPlayers.where((p) => p.alive).length <= 1) _endOfflineMatch();
+        break;
+      case MatchPhase.ended:
+        return;
     }
-    onStateSync?.call(_simPlayers, _simPowerUps, _simMatchTimeElapsed.floor(), nowMs);
+    onStateSync?.call(_simPlayers, _simPowerUps, matchTimeLeft.value, nowMs);
+  }
+
+  void _endOfflineMatch() {
+    // Survivors first (kills, then health), then knocked-out players from
+    // the last one standing to the first one out.
+    final sorted = List.of(_simPlayers)
+      ..sort((a, b) {
+        if (a.alive != b.alive) return a.alive ? -1 : 1;
+        if (a.alive) return b.kills != a.kills ? b.kills - a.kills : b.hp.compareTo(a.hp);
+        return b.elimOrder - a.elimOrder;
+      });
+    final list = sorted
+        .map((p) => MatchResult(id: p.id, name: p.name, kills: p.kills, deaths: p.deathCount, alive: p.alive))
+        .toList();
+    results.value = list;
+    _setPhase(MatchPhase.ended);
   }
 
   void _stepOffline(double dt) {
-    _simMatchTimeElapsed += dt;
-
     for (final b in _activeMap.bushes) {
       if (b.rustle > 0) b.rustle = math.max(0.0, b.rustle - dt * 2.5);
     }
@@ -436,14 +539,26 @@ class NetworkService {
     final me = _localSimPlayer ?? _simPlayers.first;
 
     for (final ent in _simPlayers) {
+      if (!ent.alive) continue;
       if (ent.flashTimer > 0) ent.flashTimer = math.max(0, ent.flashTimer - dt);
       if (ent.powerTimer > 0) ent.powerTimer = math.max(0, ent.powerTimer - dt);
 
+      double mx, my;
       if (ent.isBot) {
         _updateBotAI(ent, _botTarget(ent), dt);
-        ArenaSim.movePlayer(ent, ent.aiMoveX, ent.aiMoveY, dt, _activeMap);
+        mx = ent.aiMoveX;
+        my = ent.aiMoveY;
       } else {
-        ArenaSim.movePlayer(ent, _offlineInputDx, _offlineInputDy, dt, _activeMap);
+        mx = _offlineInputDx;
+        my = _offlineInputDy;
+      }
+      ArenaSim.movePlayer(ent, mx, my, dt, _activeMap);
+
+      // Health slowly comes back after 3 s without damage (faster standing still)
+      ent.sinceDamage += dt;
+      if (ent.sinceDamage >= 3 && ent.hp < ent.maxHp) {
+        final still = hypot(mx, my) < 0.05 ? 1.6 : 1.0;
+        ent.hp = math.min(ent.maxHp, ent.hp + ent.maxHp * 0.06 * still * dt);
       }
 
       final spec = getBladeSpecById(ent.bladeId);
@@ -460,9 +575,9 @@ class NetworkService {
     PlayerStateModel? best;
     double bestScore = double.infinity;
     for (final p in _simPlayers) {
-      if (p.id == bot.id) continue;
+      if (p.id == bot.id || !p.alive) continue;
       final d = hypot(p.x - bot.x, p.y - bot.y);
-      final score = p.isBot ? d * 1.6 : d;
+      final score = p.isBot ? d * 1.3 : d;
       if (score < bestScore) {
         bestScore = score;
         best = p;
@@ -475,6 +590,7 @@ class NetworkService {
     if (identical(bot, target)) return;
     bot.aiThinkTimer -= dt;
     final canSee = !target.inBush || hypot(target.x - bot.x, target.y - bot.y) < 110;
+    final lowHp = bot.hp < bot.maxHp * 0.3;
     final targetX = canSee ? target.x : kWorldWidth / 2;
     final targetY = canSee ? target.y : kWorldHeight / 2;
 
@@ -486,7 +602,10 @@ class NetworkService {
       final strafe = (_random.nextDouble() - 0.5) * 1.3;
       final baseAngle = math.atan2(dy, dx);
 
-      if (dist > 230) {
+      if (lowHp && dist < 320) {
+        bot.aiMoveX = -math.cos(baseAngle + strafe * 0.5);
+        bot.aiMoveY = -math.sin(baseAngle + strafe * 0.5);
+      } else if (dist > 230) {
         bot.aiMoveX = math.cos(baseAngle + strafe * 0.4);
         bot.aiMoveY = math.sin(baseAngle + strafe * 0.4);
       } else if (dist < 145) {
@@ -499,7 +618,6 @@ class NetworkService {
       }
     }
 
-    // Bots throw when their orbiting blade lines up with the target
     if (bot.bladeState == BladeCombatState.orbit && canSee) {
       final dx = target.x - bot.x;
       final dy = target.y - bot.y;
@@ -513,8 +631,7 @@ class NetworkService {
 
   void _checkBladeHits(PlayerStateModel ent, BladeSpec spec, PlayerStateModel me) {
     for (final target in _simPlayers) {
-      // Bots hit everyone but themselves; the player only hits bots
-      if (ent.isBot ? identical(target, ent) : !target.isBot) continue;
+      if (identical(target, ent) || !target.alive) continue;
       if (target.hp <= 0 || ent.hitTargets.contains(target.id)) continue;
       final dx = ent.bladeX - target.x;
       final dy = ent.bladeY - target.y;
@@ -523,6 +640,7 @@ class NetworkService {
 
       ent.hitTargets.add(target.id);
       target.flashTimer = 0.16;
+      target.sinceDamage = 0;
 
       if (target.shieldHits > 0) {
         target.shieldHits -= 1;
@@ -538,22 +656,20 @@ class NetworkService {
 
       if (target.hp <= 0) {
         ent.kills += 1;
+        target.deathCount += 1;
         onKill?.call(ent.id, target.id, ent.name, target.name, identical(ent, me) ? 35 : 0);
 
-        final sp = target.isBot
-            ? findSafeSpawn(me.x, me.y, _random)
-            : findSafeSpawn(kWorldWidth / 2, kWorldHeight / 2, _random);
-        target.x = sp.dx;
-        target.y = sp.dy;
-        target.hp = target.maxHp;
+        // Knocked out for the rest of the match
+        target.alive = false;
+        target.elimOrder = ++_offElimCounter;
         target.powerTimer = 0;
+        target.shieldHits = 0;
         target.bladeState = BladeCombatState.orbit;
-        if (!target.isBot) target.shieldHits = 1;
-        // Teleport visuals as well, no sliding across the map
-        target.renderX = target.x;
-        target.renderY = target.y;
-        target.displayHp = target.hp;
         target.trail.clear();
+        if (identical(target, me)) {
+          _offlineInputDx = 0;
+          _offlineInputDy = 0;
+        }
       }
     }
   }
@@ -562,11 +678,15 @@ class NetworkService {
     for (final p in _simPowerUps) {
       if (!p.active) {
         p.respawn -= dt;
-        if (p.respawn <= 0) p.active = true;
+        if (p.respawn <= 0) {
+          _placePowerUp(p);
+          p.active = true;
+        }
         continue;
       }
 
       for (final ent in _simPlayers) {
+        if (!ent.alive) continue;
         if (hypot(ent.x - p.x, ent.y - p.y) <= ent.radius + 20) {
           p.active = false;
           p.respawn = 9.0;

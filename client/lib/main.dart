@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flame/game.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -6,7 +8,9 @@ import 'game/orbit_blade_game.dart';
 import 'network/network_service.dart';
 import 'overlays/hud_overlay.dart';
 import 'overlays/main_lobby_overlay.dart';
-import 'overlays/map_modal_overlay.dart';
+import 'models/game_models.dart';
+import 'models/map_config.dart';
+import 'overlays/matchmaking_overlay.dart';
 import 'overlays/match_results_overlay.dart';
 import 'overlays/shop_modal_overlay.dart';
 import 'overlays/throw_button.dart';
@@ -14,7 +18,6 @@ import 'overlays/tuning_drawer_overlay.dart';
 import 'overlays/virtual_joystick.dart';
 import 'services/storage_service.dart';
 import 'services/fullscreen.dart';
-import 'overlays/fullscreen_button.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -62,19 +65,23 @@ class _GameScreenState extends State<GameScreen> {
   OrbitBladeGame? _game;
 
   bool _inLobby = true;
-  bool _showMapModal = false;
   bool _showShopModal = false;
   bool _showTuningDrawer = false;
-  bool _showResults = false;
-
-  int _finalRank = 1;
-  int _finalKills = 0;
-  int _finalGold = 0;
+  bool _showFight = false;
+  Timer? _fightTimer;
+  int _placementBonus = 0;
+  int _goldAtStart = 0;
+  String _myName = '';
+  String _mapName = '';
+  bool _eliminated = false;
+  bool _watching = false;
+  int _elimPlace = 0;
 
   @override
   void initState() {
     super.initState();
     _game = OrbitBladeGame(network: _network);
+    _network.phase.addListener(_onPhase);
   }
 
   void _disposeGameNotifiers(OrbitBladeGame? game) {
@@ -88,66 +95,92 @@ class _GameScreenState extends State<GameScreen> {
     game.leaderboardNotifier.dispose();
     game.killFeedNotifier.dispose();
     game.connectionNotifier.dispose();
+    game.aliveNotifier.dispose();
+    game.eliminatedNotifier.removeListener(_onEliminated);
+    game.eliminatedNotifier.dispose();
+  }
+
+  void _onEliminated() {
+    final game = _game;
+    if (!mounted || game == null || !game.eliminatedNotifier.value) return;
+    setState(() {
+      _eliminated = true;
+      _watching = false;
+      // Everyone still standing finishes ahead of us
+      _elimPlace = game.aliveNotifier.value + 1;
+      _showTuningDrawer = false;
+    });
   }
 
   @override
   void dispose() {
+    _fightTimer?.cancel();
+    _network.phase.removeListener(_onPhase);
     _network.disconnect();
     _disposeGameNotifiers(_game);
     super.dispose();
   }
 
-  void _startGame() async {
+  void _onPhase() {
+    if (!mounted || _inLobby) return;
+    final ph = _network.phase.value;
+    if (ph == MatchPhase.playing) {
+      _fightTimer?.cancel();
+      _fightTimer = Timer(const Duration(milliseconds: 900), () {
+        if (mounted) setState(() => _showFight = false);
+      });
+      _showFight = true;
+    } else if (ph == MatchPhase.ended) {
+      final standings = _network.results.value ?? const [];
+      final rank = standings.indexWhere((r) => r.id == _network.mySessionId) + 1;
+      _placementBonus = switch (rank) { 1 => 100, 2 => 60, 3 => 40, _ => 20 };
+      StorageService.addGold(_placementBonus);
+      _showTuningDrawer = false;
+    }
+    setState(() {});
+  }
+
+  Future<void> _startGame() async {
     // Called from the Play tap, so the browser accepts the fullscreen request
     if (kIsWeb) enterFullscreen();
     final nick = StorageService.getNickname();
-    final bladeId = StorageService.getEquippedBlade();
     final mapId = StorageService.getSelectedMap();
-    final srvUrl = StorageService.getServerUrl();
-    final botCount = StorageService.getBotCount();
 
-    // Dispose previous game's notifiers before replacing
     _disposeGameNotifiers(_game);
-
-    // Create Game instance
     final game = OrbitBladeGame(network: _network);
+    game.eliminatedNotifier.addListener(_onEliminated);
     _game = game;
-
-    // Connect to Server (or start local practice arena)
-    await _network.connect(
-      serverUrl: srvUrl,
-      playerName: nick,
-      bladeId: bladeId,
-      mapId: mapId,
-      botCount: botCount,
-    );
+    _eliminated = false;
+    _watching = false;
+    _myName = nick.isEmpty ? 'SEN' : nick;
+    _mapName = getMapConfigById(mapId).name;
+    _goldAtStart = StorageService.getGold();
+    _placementBonus = 0;
+    _showFight = false;
 
     setState(() {
       _inLobby = false;
-      _showResults = false;
+      _showTuningDrawer = false;
     });
+
+    // Connect to the server (or the local practice arena); the matchmaking
+    // panel is shown meanwhile and follows the room's phase.
+    await _network.connect(
+      serverUrl: StorageService.getServerUrl(),
+      playerName: _myName,
+      bladeId: StorageService.getEquippedBlade(),
+      mapId: mapId,
+    );
   }
 
   void _returnToLobby() {
     _network.disconnect();
+    _fightTimer?.cancel();
     setState(() {
       _inLobby = true;
-      _showResults = false;
-      _showMapModal = false;
       _showShopModal = false;
       _showTuningDrawer = false;
-    });
-  }
-
-  void _finishMatch() {
-    if (!mounted || _showResults || _game == null) return;
-    final kills = _game!.killsNotifier.value;
-    final rank = _game!.leaderboardNotifier.value.indexWhere((e) => e.isMe) + 1;
-    setState(() {
-      _showResults = true;
-      _finalRank = rank > 0 ? rank : 1;
-      _finalKills = kills;
-      _finalGold = kills * 50;
+      _showFight = false;
     });
   }
 
@@ -159,67 +192,63 @@ class _GameScreenState extends State<GameScreen> {
           children: [
             MainLobbyOverlay(
               onPlay: _startGame,
-              onOpenMapModal: () => setState(() => _showMapModal = true),
               onOpenShopModal: () => setState(() => _showShopModal = true),
             ),
-            if (_showMapModal && _game != null)
-              MapModalOverlay(
-                game: _game!,
-                onClose: () => setState(() => _showMapModal = false),
-              ),
             if (_showShopModal && _game != null)
               ShopModalOverlay(
                 game: _game!,
                 onClose: () => setState(() => _showShopModal = false),
               ),
-            const Positioned(
-              top: 12,
-              right: 12,
-              child: SafeArea(child: FullscreenButton(size: 44)),
-            ),
           ],
         ),
       );
     }
 
-    if (_game == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8))),
-      );
-    }
+    final game = _game!;
+    final phase = _network.phase.value;
+    final waiting = phase == MatchPhase.connecting || phase == MatchPhase.waiting;
 
     return Scaffold(
       body: Stack(
         children: [
-          // 1. Flame Game Engine Canvas
-          GameWidget(game: _game!),
-
-          // 2. In-Game HUD
-          // 3. Multi-Touch Floating Virtual Joystick (Left)
-          VirtualJoystickOverlay(game: _game!),
-
-          // 4. Large Action Throw Button (Right)
-          ThrowButtonOverlay(game: _game!),
-
-          HudOverlay(
-            game: _game!,
-            onToggleTuning: () => setState(() => _showTuningDrawer = !_showTuningDrawer),
-            onLeaveMatch: _finishMatch,
-          ),
-
-          // 5. Live Mechanics Tuning Drawer
-          if (_showTuningDrawer)
+          GameWidget(game: game),
+          if (phase == MatchPhase.playing && !_eliminated) ...[
+            VirtualJoystickOverlay(game: game),
+            ThrowButtonOverlay(game: game),
+          ],
+          if (phase == MatchPhase.playing || phase == MatchPhase.countdown)
+            HudOverlay(
+              game: game,
+              onToggleTuning: () => setState(() => _showTuningDrawer = !_showTuningDrawer),
+              onLeaveMatch: _returnToLobby,
+            ),
+          if (_showTuningDrawer && phase == MatchPhase.playing)
             TuningDrawerOverlay(
-              game: _game!,
+              game: game,
               onClose: () => setState(() => _showTuningDrawer = false),
             ),
-
-          // 8. Match Results Overlay
-          if (_showResults)
+          if (waiting)
+            MatchmakingOverlay(
+              network: _network,
+              mapName: _mapName,
+              myName: _myName,
+              onCancel: _returnToLobby,
+            ),
+          if (phase == MatchPhase.countdown || _showFight)
+            CountdownOverlay(network: _network, showFight: _showFight),
+          if (_eliminated && phase == MatchPhase.playing)
+            EliminatedOverlay(
+              place: _elimPlace,
+              kills: game.killsNotifier.value,
+              collapsed: _watching,
+              onWatch: () => setState(() => _watching = true),
+              onLobby: _returnToLobby,
+            ),
+          if (phase == MatchPhase.ended)
             MatchResultsOverlay(
-              rank: _finalRank,
-              kills: _finalKills,
-              goldEarned: _finalGold,
+              standings: _network.results.value ?? const [],
+              myId: _network.mySessionId,
+              goldEarned: StorageService.getGold() - _goldAtStart,
               onPlayAgain: _startGame,
               onLobby: _returnToLobby,
             ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../game/orbit_blade_game.dart';
 import '../models/game_models.dart';
 import 'fullscreen_button.dart';
@@ -21,12 +22,7 @@ class HudOverlay extends StatelessWidget {
   final VoidCallback onToggleTuning;
   final VoidCallback onLeaveMatch;
 
-  const HudOverlay({
-    super.key,
-    required this.game,
-    required this.onToggleTuning,
-    required this.onLeaveMatch,
-  });
+  const HudOverlay({super.key, required this.game, required this.onToggleTuning, required this.onLeaveMatch});
 
   @override
   Widget build(BuildContext context) {
@@ -35,8 +31,14 @@ class HudOverlay extends StatelessWidget {
         minimum: const EdgeInsets.all(10),
         child: Stack(
           children: [
-            Align(alignment: Alignment.topLeft, child: RepaintBoundary(child: _PlayerCard(game: game))),
-            Align(alignment: Alignment.topCenter, child: RepaintBoundary(child: _CenterInfo(game: game))),
+            Align(
+              alignment: Alignment.topLeft,
+              child: RepaintBoundary(child: _PlayerCard(game: game)),
+            ),
+            Align(
+              alignment: Alignment.topCenter,
+              child: RepaintBoundary(child: _CenterInfo(game: game)),
+            ),
             Align(
               alignment: Alignment.topRight,
               child: RepaintBoundary(
@@ -68,11 +70,11 @@ class HudOverlay extends StatelessWidget {
 }
 
 BoxDecoration _panel([double radius = 14]) => BoxDecoration(
-      color: _kPanel,
-      borderRadius: BorderRadius.circular(radius),
-      border: Border.all(color: _kOutline, width: 2.5),
-      boxShadow: const [BoxShadow(color: Color(0x99000000), offset: Offset(0, 3))],
-    );
+  color: _kPanel,
+  borderRadius: BorderRadius.circular(radius),
+  border: Border.all(color: _kOutline, width: 2.5),
+  boxShadow: const [BoxShadow(color: Color(0x99000000), offset: Offset(0, 3))],
+);
 
 class _PlayerCard extends StatelessWidget {
   final OrbitBladeGame game;
@@ -99,7 +101,10 @@ class _PlayerCard extends StatelessWidget {
               border: Border.all(color: _kOutline, width: 2.5),
             ),
             alignment: Alignment.center,
-            child: const Text('SEN', style: TextStyle(fontFamily: 'LilitaOne', fontSize: 12, color: Colors.white, shadows: kBrawlShadows)),
+            child: const Text(
+              'SEN',
+              style: TextStyle(fontFamily: 'LilitaOne', fontSize: 12, color: Colors.white, shadows: kBrawlShadows),
+            ),
           ),
           const SizedBox(width: 9),
           Column(
@@ -111,12 +116,14 @@ class _PlayerCard extends StatelessWidget {
                 children: [
                   ValueListenableBuilder<int>(
                     valueListenable: game.goldNotifier,
-                    builder: (_, gold, _) => _Chip(icon: Icons.monetization_on_rounded, text: '$gold', color: const Color(0xFFFACC15), dark: true),
+                    builder: (_, gold, _) =>
+                        _Chip(icon: Icons.monetization_on_rounded, text: '$gold', color: const Color(0xFFFACC15), dark: true),
                   ),
                   const SizedBox(width: 6),
                   ValueListenableBuilder<int>(
                     valueListenable: game.killsNotifier,
-                    builder: (_, kills, _) => _Chip(icon: Icons.local_fire_department_rounded, text: '$kills', color: const Color(0xFFFB7185)),
+                    builder: (_, kills, _) =>
+                        _Chip(icon: Icons.local_fire_department_rounded, text: '$kills', color: const Color(0xFFFB7185)),
                   ),
                 ],
               ),
@@ -224,7 +231,10 @@ class _Chip extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: fg),
           const SizedBox(width: 3),
-          Text(text, style: TextStyle(fontFamily: 'Nunito', color: fg, fontWeight: FontWeight.w900, fontSize: 12)),
+          Text(
+            text,
+            style: TextStyle(fontFamily: 'Nunito', color: fg, fontWeight: FontWeight.w900, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -240,6 +250,41 @@ class _CenterInfo extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        ValueListenableBuilder<int>(
+          valueListenable: game.network.matchTimeLeft,
+          builder: (_, secs, _) {
+            final low = secs <= 30;
+            return Container(
+              padding: const EdgeInsets.fromLTRB(10, 2, 14, 3),
+              margin: const EdgeInsets.only(bottom: 5),
+              decoration: BoxDecoration(
+                color: low ? const Color(0xE6B91C1C) : _kPanel,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _kOutline, width: 2.5),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.timer_rounded, size: 18, color: Colors.white),
+                  const SizedBox(width: 4),
+                  Text(
+                    '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
+                    style: const TextStyle(fontFamily: 'LilitaOne', fontSize: 20, color: Colors.white, shadows: kBrawlShadows),
+                  ),
+                  const SizedBox(width: 12),
+                  const Icon(Icons.person_rounded, size: 18, color: Color(0xFF86EFAC)),
+                  ValueListenableBuilder<int>(
+                    valueListenable: game.aliveNotifier,
+                    builder: (_, n, _) => Text(
+                      '$n',
+                      style: const TextStyle(fontFamily: 'LilitaOne', fontSize: 20, color: Color(0xFF86EFAC), shadows: kBrawlShadows),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
         ValueListenableBuilder<String>(
           valueListenable: game.connectionNotifier,
           builder: (_, text, _) {
@@ -257,7 +302,10 @@ class _CenterInfo extends StatelessWidget {
                     decoration: BoxDecoration(shape: BoxShape.circle, color: online ? const Color(0xFF4ADE80) : const Color(0xFFFBBF24)),
                   ),
                   const SizedBox(width: 5),
-                  Text(text, style: const TextStyle(fontFamily: 'Nunito', color: Color(0xFFE2E8F0), fontWeight: FontWeight.w800, fontSize: 10)),
+                  Text(
+                    text,
+                    style: const TextStyle(fontFamily: 'Nunito', color: Color(0xFFE2E8F0), fontWeight: FontWeight.w800, fontSize: 10),
+                  ),
                 ],
               ),
             );
@@ -297,12 +345,8 @@ class _CenterInfo extends StatelessWidget {
     );
   }
 
-  static TextStyle _feedName(bool me) => TextStyle(
-        fontFamily: 'Nunito',
-        fontWeight: FontWeight.w900,
-        fontSize: 11,
-        color: me ? const Color(0xFF7DD3FC) : Colors.white,
-      );
+  static TextStyle _feedName(bool me) =>
+      TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w900, fontSize: 11, color: me ? const Color(0xFF7DD3FC) : Colors.white);
 }
 
 class _Leaderboard extends StatelessWidget {
@@ -327,44 +371,52 @@ class _Leaderboard extends StatelessWidget {
             ),
             const SizedBox(height: 3),
             for (int i = 0; i < entries.length; i++)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 1),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 16,
-                      child: Text(
-                        '${i + 1}',
-                        style: TextStyle(
-                          fontFamily: 'LilitaOne',
-                          fontSize: 11,
-                          color: i == 0 ? const Color(0xFFFACC15) : const Color(0xFF94A3B8),
+              Opacity(
+                opacity: entries[i].alive ? 1.0 : 0.4,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 1),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 16,
+                        child: Text(
+                          '${i + 1}',
+                          style: TextStyle(
+                            fontFamily: 'LilitaOne',
+                            fontSize: 11,
+                            color: i == 0 ? const Color(0xFFFACC15) : const Color(0xFF94A3B8),
+                          ),
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        entries[i].name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      Expanded(
+                        child: Text(
+                          entries[i].name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Nunito',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: entries[i].isMe ? const Color(0xFF7DD3FC) : Colors.white,
+                          ),
+                        ),
+                      ),
+                      if (!entries[i].alive)
+                        const Padding(
+                          padding: EdgeInsets.only(right: 4),
+                          child: Icon(Icons.close_rounded, size: 12, color: Color(0xFFFB7185)),
+                        ),
+                      Text(
+                        '${entries[i].kills}',
                         style: TextStyle(
                           fontFamily: 'Nunito',
                           fontSize: 11,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w900,
                           color: entries[i].isMe ? const Color(0xFF7DD3FC) : Colors.white,
                         ),
                       ),
-                    ),
-                    Text(
-                      '${entries[i].kills}',
-                      style: TextStyle(
-                        fontFamily: 'Nunito',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
-                        color: entries[i].isMe ? const Color(0xFF7DD3FC) : Colors.white,
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
           ],

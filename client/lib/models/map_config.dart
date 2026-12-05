@@ -274,3 +274,53 @@ Offset findSafeSpawn(double avoidX, double avoidY, [math.Random? random]) {
     best.dy + (rnd.nextDouble() - 0.5) * 40,
   );
 }
+
+double _distToRect(double x, double y, RectBox w) {
+  final cx = x.clamp(w.x, w.x + w.w);
+  final cy = y.clamp(w.y, w.y + w.h);
+  return hypot(x - cx, y - cy);
+}
+
+/// Random open spot in the middle part of the arena for a power-up: clear of
+/// walls and bushes, away from other power-ups and players (mirrors server).
+Offset findPowerUpSpot(MapConfigData map, List<Offset> others, List<Offset> players, math.Random rnd) {
+  const minX = kWorldWidth * 0.2;
+  const maxX = kWorldWidth * 0.8;
+  const minY = kWorldHeight * 0.22;
+  const maxY = kWorldHeight * 0.78;
+  Offset best = const Offset(kWorldWidth / 2, kWorldHeight / 2);
+  double bestScore = double.negativeInfinity;
+  for (int i = 0; i < 80; i++) {
+    final x = minX + rnd.nextDouble() * (maxX - minX);
+    final y = minY + rnd.nextDouble() * (maxY - minY);
+    double score = double.infinity;
+    for (final w in map.walls) {
+      score = math.min(score, _distToRect(x, y, w) - 60);
+    }
+    for (final b in map.bushes) {
+      score = math.min(score, hypot(x - b.x, y - b.y) - b.r - 40);
+    }
+    for (final o in others) {
+      score = math.min(score, hypot(x - o.dx, y - o.dy) - 170);
+    }
+    for (final p in players) {
+      score = math.min(score, hypot(x - p.dx, y - p.dy) - 90);
+    }
+    if (score >= 0) return Offset(x, y);
+    if (score > bestScore) {
+      bestScore = score;
+      best = Offset(x, y);
+    }
+  }
+  return best;
+}
+
+/// Six spread-out starting points, one per player slot (mirrors server).
+List<Offset> startSpawns() => const [
+      Offset(160, 170),
+      Offset(kWorldWidth - 160, kWorldHeight - 170),
+      Offset(kWorldWidth - 160, 170),
+      Offset(160, kWorldHeight - 170),
+      Offset(kWorldWidth / 2, 130),
+      Offset(kWorldWidth / 2, kWorldHeight - 130),
+    ];

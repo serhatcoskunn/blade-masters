@@ -22,6 +22,7 @@ app.get('/', (_req, res) => {
     game: 'OrbitBlade.io Real-Time Authoritative Server',
     version: '1.0.0',
     rooms: ['arena'],
+    activeRooms: rooms.size,
   });
 });
 
@@ -39,16 +40,21 @@ app.get('/api/blades', (_req, res) => {
 
 const server = http.createServer(app);
 
-// 1. One authoritative engine per map, created on first use
-const engines = new Map<string, ArenaEngine>();
+// 1. Matchmaking: each room is one 6-player match. New players go to a room
+// of their map that is still waiting; otherwise a fresh room is opened.
+const rooms = new Set<ArenaEngine>();
 function engineFor(mapId: string): ArenaEngine {
   const id = MAPS[mapId] ? mapId : 'temple';
-  let engine = engines.get(id);
-  if (!engine) {
-    engine = new ArenaEngine(id);
-    engines.set(id, engine);
+  for (const room of rooms) {
+    if (room.mapConfig.id === id && room.canAcceptHuman) return room;
   }
-  return engine;
+  const room = new ArenaEngine(id);
+  room.onEmpty = () => {
+    room.stopSimulation();
+    rooms.delete(room);
+  };
+  rooms.add(room);
+  return room;
 }
 
 // 2. Direct WebSocket Server on /arena

@@ -12,6 +12,7 @@ export interface PlayerNetData {
   maxHp: number;
   kills: number;
   isBot: boolean;
+  alive?: boolean;
   bladeId: string;
   bladeState: BladeState;
   bladeAngle: number;

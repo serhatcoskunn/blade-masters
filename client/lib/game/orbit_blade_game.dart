@@ -80,6 +80,9 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
   /// Players still in the match (no respawns — last one standing wins).
   final ValueNotifier<int> aliveNotifier = ValueNotifier(0);
 
+  /// Bumped when the match drops to the last 2 survivors (showdown banner).
+  final ValueNotifier<int> showdownNotifier = ValueNotifier(0);
+
   /// True once the local player has been knocked out (spectating).
   final ValueNotifier<bool> eliminatedNotifier = ValueNotifier(false);
 
@@ -352,7 +355,11 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     for (final p in players.values) {
       if (p.alive) alive++;
     }
-    if (alive != aliveNotifier.value) aliveNotifier.value = alive;
+    final prevAlive = aliveNotifier.value;
+    if (alive != prevAlive) {
+      if (alive == 2 && prevAlive > 2 && network.isPlaying) showdownNotifier.value++;
+      aliveNotifier.value = alive;
+    }
     if (me != null && !me.alive && !eliminatedNotifier.value) eliminatedNotifier.value = true;
 
     _updateLeaderboard();
@@ -375,6 +382,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     dst.shieldTimer = src.shieldTimer;
     dst.isHidden = src.isHidden;
     dst.inBush = src.inBush;
+    dst.alive = src.alive;
     dst.x = src.x;
     dst.y = src.y;
     dst.facing = src.facing;
@@ -390,6 +398,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     me.hp = sp.hp;
     me.maxHp = sp.maxHp;
     me.kills = sp.kills;
+    me.alive = sp.alive;
     me.speed = sp.speed;
     me.radius = sp.radius;
     me.orbitRadius = sp.orbitRadius;

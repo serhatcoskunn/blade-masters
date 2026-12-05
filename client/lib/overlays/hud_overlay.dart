@@ -40,6 +40,10 @@ class HudOverlay extends StatelessWidget {
               child: RepaintBoundary(child: _CenterInfo(game: game)),
             ),
             Align(
+              alignment: const Alignment(0, -0.35),
+              child: IgnorePointer(child: _ShowdownBanner(game: game)),
+            ),
+            Align(
               alignment: Alignment.topRight,
               child: RepaintBoundary(
                 child: Row(
@@ -61,6 +65,73 @@ class HudOverlay extends StatelessWidget {
                   ],
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "HESAPLAŞMA – Son 2 kişi": pops in when only 2 players are left, then fades.
+class _ShowdownBanner extends StatefulWidget {
+  final OrbitBladeGame game;
+  const _ShowdownBanner({required this.game});
+
+  @override
+  State<_ShowdownBanner> createState() => _ShowdownBannerState();
+}
+
+class _ShowdownBannerState extends State<_ShowdownBanner> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
+
+  @override
+  void initState() {
+    super.initState();
+    widget.game.showdownNotifier.addListener(_play);
+  }
+
+  void _play() => _c.forward(from: 0);
+
+  @override
+  void dispose() {
+    widget.game.showdownNotifier.removeListener(_play);
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, child) {
+        final t = _c.value * 2.6;
+        if (!_c.isAnimating || t <= 0) return const SizedBox.shrink();
+        final inT = (t / 0.3).clamp(0.0, 1.0);
+        final outT = ((2.6 - t) / 0.5).clamp(0.0, 1.0);
+        return Opacity(
+          opacity: inT < outT ? inT : outT,
+          child: Transform.scale(scale: 0.6 + 0.4 * Curves.easeOutBack.transform(inT), child: child),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xE6101626),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFF59E0B), width: 3),
+          boxShadow: const [BoxShadow(color: Color(0x99000000), offset: Offset(0, 4))],
+        ),
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'HESAPLAŞMA',
+              style: TextStyle(fontFamily: 'LilitaOne', fontSize: 34, letterSpacing: 2, color: Color(0xFFFBBF24), shadows: kBrawlShadows),
+            ),
+            Text(
+              'Son 2 kişi',
+              style: TextStyle(fontFamily: 'LilitaOne', fontSize: 18, color: Colors.white, shadows: kBrawlShadows),
             ),
           ],
         ),

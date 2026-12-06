@@ -1,14 +1,50 @@
 import 'package:flame_audio/flame_audio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../models/blade_catalog.dart';
+
+/// One preloaded sound effect.
+abstract class _Sfx {
+  Future<void> play(double volume);
+}
+
+/// iOS / web: a small AudioPool (works smoothly there).
+class _PoolSfx implements _Sfx {
+  final AudioPool pool;
+  _PoolSfx(this.pool);
+
+  @override
+  Future<void> play(double volume) => pool.start(volume: volume);
+}
+
+/// Android: plays through the app's own SoundPool (MainActivity.kt) on a
+/// background platform thread.
+///
+/// The audioplayers plugin runs every audio call on Android's main thread.
+/// On some devices those calls block for 200+ ms while music is playing,
+/// and since Flutter takes vsync and touch input from that thread, the game
+/// froze on every throw. Here the calls never touch the main thread.
+class _NativeSfx implements _Sfx {
+  static const _channel = MethodChannel('orbitblade/sfx');
+  final int id;
+  _NativeSfx(this.id);
+
+  static Future<_NativeSfx> load(String file) async {
+    final id = await _channel.invokeMethod<int>('load', {'asset': 'assets/audio/$file'});
+    return _NativeSfx(id ?? 0);
+  }
+
+  @override
+  Future<void> play(double volume) => _channel.invokeMethod<void>('play', {'id': id, 'volume': volume});
+}
 
 /// Blade sound effects. Only the local player's own blade makes sound —
 /// enemy throws stay silent so the arena doesn't turn into noise.
 class SfxService {
   SfxService._();
 
-  static final Map<String, AudioPool> _pools = {};
+  static final Map<String, _Sfx> _sounds = {};
   static bool _loading = false;
 
   static const _files = [
@@ -20,7 +56,9 @@ class SfxService {
     'hit.wav',
   ];
 
-  /// Preloads every effect into a small pool so playback starts instantly.
+  static bool get _useNative => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  /// Preloads every effect so playback starts instantly.
   static Future<void> init() async {
     if (_loading) return;
     _loading = true;
@@ -28,7 +66,9 @@ class SfxService {
     MusicService._init();
     for (final f in _files) {
       try {
-        _pools[f] = await FlameAudio.createPool(f, minPlayers: 1, maxPlayers: 3);
+        _sounds[f] = _useNative
+            ? await _NativeSfx.load(f)
+            : _PoolSfx(await FlameAudio.createPool(f, minPlayers: 1, maxPlayers: 3));
       } catch (e) {
         debugPrint('SFX load failed for $f: $e');
       }
@@ -36,12 +76,9 @@ class SfxService {
   }
 
   static void _play(String file, double volume) {
-    final pool = _pools[file];
-    if (pool == null) return;
-    pool.start(volume: volume).catchError((Object e) {
-      debugPrint('SFX play failed for $file: $e');
-      return () async {};
-    });
+    final sfx = _sounds[file];
+    if (sfx == null) return;
+    sfx.play(volume).catchError((Object e) => debugPrint('SFX play failed for $file: $e'));
   }
 
   static void playThrow(BladeKind kind) {

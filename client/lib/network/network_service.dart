@@ -497,6 +497,12 @@ class NetworkService {
         }
         return;
       case MatchPhase.countdown:
+        // Blades keep circling their owners while the countdown runs
+        for (final p in _simPlayers) {
+          if (p.bladeState == BladeCombatState.orbit) {
+            ArenaSim.stepBlade(p, getBladeSpecById(p.bladeId), total, _activeMap);
+          }
+        }
         _offCountdown -= total;
         countdown.value = math.max(1, _offCountdown.ceil());
         if (_offCountdown <= 0) _setPhase(MatchPhase.playing);

@@ -197,3 +197,12 @@ Sunucu özellikleri:
 ## 📜 Lisans
 
 Bu proje özel kullanım içindir.
+
+---
+
+## 📈 Kapasite & İzleme
+
+- **`GET /metrics`** — anlık oyuncu/oda sayısı, CPU (tek çekirdeğin yüzdesi), oyun döngüsü süresi (`tickAvgMs` / `tickMaxMs`), event-loop gecikmesi ve saniyelik giden/gelen veri (son 10 sn). `METRICS_TOKEN` ortam değişkeni verilirse `?token=...` ister.
+- **Ne zaman büyütmeli:** `cpuPercentOfOneCore` sürekli 70'in üstünde ya da `eventLoopLagMs.p99` 15 ms'yi geçiyorsa. Node tek çekirdek kullanır; daha fazla vCPU tek başına fayda etmez, odaları birden çok sürece dağıtmak gerekir.
+- **Protokol v2:** İstemci `?v=2` ile bağlanır; sunucu ona dizi tabanlı kompakt `s` anlık görüntüsünü 20 Hz'de gönderir (eski `sync`'e göre ~5 kat az veri). Eski istemciler eski `sync` mesajını almaya devam eder.
+- **`tune` mesajı** varsayılan olarak kapalıdır (hile önlemi); yerel denemeler için `ALLOW_TUNE=1`.

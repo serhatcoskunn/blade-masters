@@ -25,6 +25,7 @@ class SfxService {
     if (_loading) return;
     _loading = true;
     FlameAudio.audioCache.prefix = 'assets/audio/';
+    MusicService._init();
     for (final f in _files) {
       try {
         _pools[f] = await FlameAudio.createPool(f, minPlayers: 1, maxPlayers: 3);
@@ -58,4 +59,45 @@ class SfxService {
       _play(kind == BladeKind.chain ? 'catch_chain.wav' : 'catch.wav', 0.45);
 
   static void playHit() => _play('hit.wav', 0.8);
+}
+
+/// Looping battle music, played only while a match is in progress.
+///
+/// Track: "Fast Fight / Battle Music (looped)" — CC0, from OpenGameArt
+/// (see assets/AUDIO_CREDITS.md). The loop seam was cross-faded so it
+/// repeats without a click.
+class MusicService {
+  MusicService._();
+
+  static const String _track = 'battle_loop.wav';
+  static const double _volume = 0.32;
+  static bool _ready = false;
+  static bool _playing = false;
+
+  static Future<void> _init() async {
+    if (_ready) return;
+    _ready = true;
+    // Pauses with the app in the background and resumes on return
+    FlameAudio.bgm.initialize();
+    try {
+      await FlameAudio.audioCache.load(_track);
+    } catch (e) {
+      debugPrint('Music preload failed: $e');
+    }
+  }
+
+  static void startMatch() {
+    if (_playing) return;
+    _playing = true;
+    FlameAudio.bgm.play(_track, volume: _volume).catchError((Object e) {
+      _playing = false;
+      debugPrint('Music play failed: $e');
+    });
+  }
+
+  static void stop() {
+    if (!_playing) return;
+    _playing = false;
+    FlameAudio.bgm.stop().catchError((Object e) => debugPrint('Music stop failed: $e'));
+  }
 }

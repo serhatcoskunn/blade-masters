@@ -40,7 +40,7 @@ void main() {
     addTearDown(tester.view.reset);
     final game = OrbitBladeGame(network: NetworkService());
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ShopModalOverlay(game: game, onClose: () {}))));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(tester.takeException(), isNull);
   });
 }

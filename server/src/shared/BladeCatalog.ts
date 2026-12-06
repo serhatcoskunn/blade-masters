@@ -1,13 +1,11 @@
 /**
  * How a thrown blade travels:
  * - straight:  flies straight, then comes back to its orbit slot
- * - boomerang: curves along an arc and can hit again on the way back
+ * - boomerang: flies straight like the others but can hit again on the way back
  * - chain:     short throw on a chain that yanks a hit target closer
+ * - shuriken:  ninja star, flies straight and whirls very fast
  */
-export type BladeKind = 'straight' | 'boomerang' | 'chain';
-
-/** Boomerang: total heading change over the outward flight (radians). */
-export const BOOMERANG_TURN = Math.PI * 0.6;
+export type BladeKind = 'straight' | 'boomerang' | 'chain' | 'shuriken';
 /** Chain: speed the hit target is yanked towards the thrower (units/s). */
 export const CHAIN_PULL_SPEED = 520;
 /**
@@ -18,14 +16,18 @@ export const CHAIN_PULL_SPEED = 520;
 export const THROW_OUT_TIME = 0.36;
 /** Return speed relative to the throw speed. */
 export const RETURN_MULT = 1.18;
-/**
- * A boomerang comes back along the chord of its arc, which is shorter than
- * the arc itself, so it returns a bit slower to land at the same time.
- */
-export const BOOMERANG_RETURN_MULT = (RETURN_MULT * Math.sin(BOOMERANG_TURN / 2)) / (BOOMERANG_TURN / 2);
-
-export function returnMultFor(kind: BladeKind): number {
-  return kind === 'boomerang' ? BOOMERANG_RETURN_MULT : RETURN_MULT;
+/** Spin rate (rad/s) of a thrown blade; a chain blade points along its flight instead. */
+export function flightSpinFor(kind: BladeKind): number {
+  switch (kind) {
+    case 'boomerang':
+      return 26;
+    case 'shuriken':
+      return 34;
+    case 'chain':
+      return 0;
+    default:
+      return 18;
+  }
 }
 
 export interface BladeSpec {
@@ -110,6 +112,23 @@ export const BLADE_CATALOG: BladeSpec[] = [
     orbitSpeed: 3.4,
     throwSpeed: 811,
     range: 340,
+    speedMult: 1.0,
+    orbitRadius: 48,
+    rx: 48,
+    ry: 48,
+  },
+  {
+    id: 'shuriken',
+    kind: 'shuriken',
+    name: 'Ninja Yıldızı',
+    price: 300,
+    bladeColor: '#cbd5e1',
+    edgeColor: '#14b8a6',
+    trailColor: 'rgba(20, 184, 166, 0.5)',
+    damage: 40,
+    orbitSpeed: 3.4,
+    throwSpeed: 922,
+    range: 380,
     speedMult: 1.0,
     orbitRadius: 48,
     rx: 48,

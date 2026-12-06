@@ -79,26 +79,12 @@ class ArenaSim {
     }
 
     final speed = spec.throwSpeed * spec.speedMult * (ent.isBot ? BotConfig.throwSpeedFactor : 1.0);
-    switch (spec.kind) {
-      case BladeKind.boomerang:
-        ent.bladeSpin += 26.0 * dt;
-      case BladeKind.chain:
-        break; // oriented along its flight below
-      case BladeKind.straight:
-        ent.bladeSpin += 18.0 * dt;
-    }
+    // A chain blade does not spin: it is oriented along its flight below
+    ent.bladeSpin += flightSpinFor(spec.kind) * dt;
 
     if (ent.bladeState == BladeCombatState.out) {
       final step = speed * dt;
-      if (spec.kind == BladeKind.boomerang) {
-        // Heading bends at a constant rate so the throw draws an arc
-        final turn = kBoomerangTurn * step / math.max(1.0, spec.range - ent.orbitRadius);
-        final c = math.cos(turn);
-        final s = math.sin(turn);
-        final nx = ent.bladeDirX * c - ent.bladeDirY * s;
-        ent.bladeDirY = ent.bladeDirX * s + ent.bladeDirY * c;
-        ent.bladeDirX = nx;
-      } else if (spec.kind == BladeKind.chain) {
+      if (spec.kind == BladeKind.chain) {
         ent.bladeSpin = math.atan2(ent.bladeDirY, ent.bladeDirX);
       }
       ent.bladeX += ent.bladeDirX * step;
@@ -117,7 +103,7 @@ class ArenaSim {
     final dx = slotX - ent.bladeX;
     final dy = slotY - ent.bladeY;
     final dist = hypot(dx, dy);
-    final returnStep = speed * returnMultFor(spec.kind) * dt;
+    final returnStep = speed * kReturnMult * dt;
     if (dist <= returnStep + 10) {
       ent.bladeState = BladeCombatState.orbit;
       ent.bladeAngle = ent.frozenAngle;

@@ -84,6 +84,7 @@ class SfxService {
   static void playThrow(BladeKind kind) {
     switch (kind) {
       case BladeKind.boomerang:
+      case BladeKind.shuriken:
         _play('throw_boomerang.wav', 0.75);
       case BladeKind.chain:
         _play('throw_chain.wav', 0.7);

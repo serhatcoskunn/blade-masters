@@ -934,13 +934,11 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     if (p.bladeState == BladeCombatState.orbit) {
       p.renderBladeSpin = spin;
     } else {
-      switch (getBladeSpecById(p.bladeId).kind) {
-        case BladeKind.chain:
-          p.renderBladeSpin = spin; // points along its flight
-        case BladeKind.boomerang:
-          p.renderBladeSpin += 26 * dt;
-        case BladeKind.straight:
-          p.renderBladeSpin += 18 * dt;
+      final kind = getBladeSpecById(p.bladeId).kind;
+      if (kind == BladeKind.chain) {
+        p.renderBladeSpin = spin; // points along its flight
+      } else {
+        p.renderBladeSpin += flightSpinFor(kind) * dt;
       }
     }
     _smoothFacing(p, facing, dt);

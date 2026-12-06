@@ -340,16 +340,88 @@ class GameArt {
   // Blades
   // ---------------------------------------------------------------------------
 
-  Sprite blade(BladeSpec spec) => _blades[spec.id] ??= _bake(64, 44, spriteScale, 30, 22, (c) {
-        switch (spec.kind) {
-          case BladeKind.boomerang:
-            _paintBoomerang(c, spec);
-          case BladeKind.chain:
-            _paintKunai(c, spec);
-          case BladeKind.straight:
-            _paintBlade(c, spec);
-        }
-      });
+  Sprite blade(BladeSpec spec) => _blades[spec.id] ??= _bake(64, 44, spriteScale, 30, 22, (c) => paintBlade(c, spec));
+
+  /// Size of the box [paintBlade] draws into; the spin axis sits at (30, 22).
+  static const Size bladeBox = Size(64, 44);
+
+  /// Paints [spec]'s blade into a [bladeBox]-sized box (also used by the shop).
+  static void paintBlade(Canvas c, BladeSpec spec) {
+    switch (spec.kind) {
+      case BladeKind.boomerang:
+        _paintBoomerang(c, spec);
+      case BladeKind.chain:
+        _paintKunai(c, spec);
+      case BladeKind.shuriken:
+        _paintShuriken(c, spec);
+      case BladeKind.straight:
+        _paintBlade(c, spec);
+    }
+  }
+
+  /// Four-pointed ninja star centred on its spin axis.
+  static void _paintShuriken(Canvas c, BladeSpec spec) {
+    c.translate(30, 22);
+    const outer = 19.5;
+    const inner = 6.2;
+    final star = Path();
+    for (int i = 0; i < 8; i++) {
+      final a = i * math.pi / 4 - math.pi / 2;
+      // Tips swept slightly so the star reads as spinning
+      final r = i.isEven ? outer : inner;
+      final sweep = i.isEven ? 0.0 : 0.22;
+      final p = Offset(math.cos(a + sweep) * r, math.sin(a + sweep) * r);
+      if (i == 0) {
+        star.moveTo(p.dx, p.dy);
+      } else {
+        star.lineTo(p.dx, p.dy);
+      }
+    }
+    star.close();
+    final rect = star.getBounds();
+    c.drawPath(
+      star,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Colors.white, spec.bladeColor, Color.lerp(spec.bladeColor, const Color(0xFF334155), 0.55)!],
+          stops: const [0.0, 0.45, 1.0],
+        ).createShader(rect),
+    );
+    // Sharpened edges: a coloured bevel along one side of each point
+    final bevel = Paint()
+      ..color = spec.edgeColor
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    for (int i = 0; i < 4; i++) {
+      final a = i * math.pi / 2 - math.pi / 2;
+      c.drawLine(
+        Offset(math.cos(a) * (outer - 3), math.sin(a) * (outer - 3)),
+        Offset(math.cos(a + 0.5) * (inner + 1), math.sin(a + 0.5) * (inner + 1)),
+        bevel,
+      );
+    }
+    c.drawPath(
+      star,
+      Paint()
+        ..color = _ink
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeJoin = StrokeJoin.round,
+    );
+    // Centre hole
+    c.drawCircle(Offset.zero, 3.6, Paint()..color = spec.edgeColor);
+    c.drawCircle(Offset.zero, 2.0, Paint()..color = _ink);
+    c.drawCircle(
+      Offset.zero,
+      3.6,
+      Paint()
+        ..color = _ink
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+  }
 
   static const Color _ink = Color(0xFF111827);
 
@@ -680,6 +752,38 @@ class GameArt {
         _paintBush(c, b, map.id);
       }));
     }
+  }
+
+  static final Map<String, ui.Image> _previews = {};
+
+  /// Whole-arena picture (floor, walls, bushes) [width] pixels wide, used as
+  /// the lobby backdrop and on the arena tiles. Cached per map.
+  static ui.Image mapPreview(MapConfigData map, {double width = 1024}) {
+    final key = '${map.id}@${width.round()}';
+    final cached = _previews[key];
+    if (cached != null) return cached;
+    final scale = width / kWorldWidth;
+    final theme = themeFor(map.id);
+    final rec = ui.PictureRecorder();
+    final c = Canvas(rec);
+    c.scale(scale);
+    _paintFloor(c, map, theme);
+    for (final w in map.walls) {
+      c.save();
+      c.translate(w.x, w.y);
+      _paintWall(c, w.w, w.h, theme, w.x.toInt() * 31 + w.y.toInt());
+      c.restore();
+    }
+    for (final b in map.bushes) {
+      c.save();
+      c.translate(b.x, b.y);
+      _paintBush(c, b, map.id);
+      c.restore();
+    }
+    final pic = rec.endRecording();
+    final img = pic.toImageSync(width.ceil(), (kWorldHeight * scale).ceil());
+    pic.dispose();
+    return _previews[key] = img;
   }
 
   static void _paintFloor(Canvas c, MapConfigData map, ArenaTheme theme) {

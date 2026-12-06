@@ -31,7 +31,8 @@ $$\text{bladeY} = \text{player.y} + r \cdot \sin(\theta)$$
 Fırlatma anında yörünge açısı donar ve dönüş yuvası parlak bir işaretle gösterilir. Menzile ulaşınca, duvara ya da rakibe çarpınca bıçak bu yuvaya geri döner.
 
 ### 3b. Özel Bıçak Türleri
-- 🪃 **Kavisli Bumerang** — Düz gitmez, yay çizerek savrulur; dönüş yolunda da hasar verir (aynı rakibe iki kez vurabilir).
+- 🪃 **Kavisli Bumerang** — Diğerleri gibi düz gidip gelir; dönüş yolunda da hasar verir (aynı rakibe iki kez vurabilir).
+- ✴️ **Ninja Yıldızı** — Düz gidip gelir, durmadan hızla döner; en uzun menzilli alet.
 - ⛓️ **Zincirli Kama** — Çok hızlı ve kısa menzilli fırlar, arkasından zincir uzanır; vurduğu rakibi fırlatana doğru çeker ve hızla geri sarılır.
 
 ### 3c. Sesler

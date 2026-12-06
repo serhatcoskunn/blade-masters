@@ -2,9 +2,9 @@ import {
   getBladeSpec,
   BLADE_CATALOG,
   BladeKind,
-  BOOMERANG_TURN,
   CHAIN_PULL_SPEED,
-  returnMultFor,
+  RETURN_MULT,
+  flightSpinFor,
 } from '../shared/BladeCatalog';
 import { BOT_CONFIG, randomIn } from '../shared/BotConfig';
 import {
@@ -700,21 +700,11 @@ export class ArenaEngine {
       bb.x = player.x + bb.orbitRadius * Math.cos(bb.angle);
       bb.y = player.y + bb.orbitRadius * Math.sin(bb.angle);
     } else if (bb.state === 'out') {
-      // Boomerangs whirl faster; a chain blade points where it flies
-      if (bb.kind === 'boomerang') bb.spin += 26 * dt;
-      else if (bb.kind === 'chain') bb.spin = Math.atan2(bb.dirY, bb.dirX);
-      else bb.spin += 18 * dt;
+      // Every blade flies straight; a chain blade points where it flies
+      if (bb.kind === 'chain') bb.spin = Math.atan2(bb.dirY, bb.dirX);
+      else bb.spin += flightSpinFor(bb.kind) * dt;
 
       const step = speed * dt;
-      if (bb.kind === 'boomerang') {
-        // Heading bends at a constant rate so the throw draws an arc
-        const turn = (BOOMERANG_TURN * step) / Math.max(1, bb.range - bb.orbitRadius);
-        const c = Math.cos(turn);
-        const s = Math.sin(turn);
-        const nx = bb.dirX * c - bb.dirY * s;
-        bb.dirY = bb.dirX * s + bb.dirY * c;
-        bb.dirX = nx;
-      }
       bb.x += bb.dirX * step;
       bb.y += bb.dirY * step;
       bb.traveled += step;
@@ -734,14 +724,13 @@ export class ArenaEngine {
 
       this.checkBladeHits(player);
     } else if (bb.state === 'return') {
-      if (bb.kind === 'boomerang') bb.spin += 26 * dt;
-      else if (bb.kind !== 'chain') bb.spin += 18 * dt;
+      bb.spin += flightSpinFor(bb.kind) * dt;
       const slotX = player.x + bb.orbitRadius * Math.cos(bb.frozenAngle);
       const slotY = player.y + bb.orbitRadius * Math.sin(bb.frozenAngle);
       const dx = slotX - bb.x;
       const dy = slotY - bb.y;
       const dist = Math.hypot(dx, dy);
-      const returnStep = speed * returnMultFor(bb.kind) * dt;
+      const returnStep = speed * RETURN_MULT * dt;
 
       if (dist <= returnStep + 10) {
         bb.x = slotX;

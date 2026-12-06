@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../models/blade_catalog.dart';
+import '../models/bot_config.dart';
 import '../models/game_models.dart';
 import '../models/map_config.dart';
 
@@ -77,7 +78,7 @@ class ArenaSim {
       return false;
     }
 
-    final speed = (ent.isBot ? 560.0 : spec.throwSpeed) * spec.speedMult;
+    final speed = (ent.isBot ? BotConfig.throwSpeed : spec.throwSpeed) * spec.speedMult;
     switch (spec.kind) {
       case BladeKind.boomerang:
         ent.bladeSpin += 26.0 * dt;

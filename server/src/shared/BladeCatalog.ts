@@ -1,5 +1,21 @@
+/**
+ * How a thrown blade travels:
+ * - straight:  flies straight, then comes back to its orbit slot
+ * - boomerang: curves along an arc and can hit again on the way back
+ * - chain:     fast, short throw on a chain that yanks a hit target closer
+ */
+export type BladeKind = 'straight' | 'boomerang' | 'chain';
+
+/** Boomerang: total heading change over the outward flight (radians). */
+export const BOOMERANG_TURN = Math.PI * 0.6;
+/** Chain: speed the hit target is yanked towards the thrower (units/s). */
+export const CHAIN_PULL_SPEED = 520;
+/** Chain: how fast the chain reels back in, relative to its throw speed. */
+export const CHAIN_REEL_MULT = 1.7;
+
 export interface BladeSpec {
   id: string;
+  kind: BladeKind;
   name: string;
   price: number;
   bladeColor: string;
@@ -18,6 +34,7 @@ export interface BladeSpec {
 export const BLADE_CATALOG: BladeSpec[] = [
   {
     id: 'steel',
+    kind: 'straight',
     name: 'Çelik Hançer',
     price: 0,
     bladeColor: '#e2e8f0',
@@ -34,6 +51,7 @@ export const BLADE_CATALOG: BladeSpec[] = [
   },
   {
     id: 'crimson',
+    kind: 'straight',
     name: 'Kızıl Hilal',
     price: 100,
     bladeColor: '#fca5a5',
@@ -50,6 +68,7 @@ export const BLADE_CATALOG: BladeSpec[] = [
   },
   {
     id: 'emerald',
+    kind: 'straight',
     name: 'Zümrüt Orak',
     price: 180,
     bladeColor: '#86efac',
@@ -66,6 +85,7 @@ export const BLADE_CATALOG: BladeSpec[] = [
   },
   {
     id: 'lightning',
+    kind: 'straight',
     name: 'Yıldırım Kılıcı',
     price: 260,
     bladeColor: '#fef08a',
@@ -76,6 +96,40 @@ export const BLADE_CATALOG: BladeSpec[] = [
     throwSpeed: 680,
     range: 340,
     speedMult: 1.24,
+    orbitRadius: 48,
+    rx: 48,
+    ry: 48,
+  },
+  {
+    id: 'boomerang',
+    kind: 'boomerang',
+    name: 'Kavisli Bumerang',
+    price: 340,
+    bladeColor: '#fed7aa',
+    edgeColor: '#f97316',
+    trailColor: 'rgba(249, 115, 22, 0.5)',
+    damage: 34,
+    orbitSpeed: 3.4,
+    throwSpeed: 620,
+    range: 330,
+    speedMult: 1.0,
+    orbitRadius: 48,
+    rx: 48,
+    ry: 48,
+  },
+  {
+    id: 'chain',
+    kind: 'chain',
+    name: 'Zincirli Kama',
+    price: 420,
+    bladeColor: '#e9d5ff',
+    edgeColor: '#a855f7',
+    trailColor: 'rgba(168, 85, 247, 0.5)',
+    damage: 46,
+    orbitSpeed: 3.4,
+    throwSpeed: 900,
+    range: 260,
+    speedMult: 1.0,
     orbitRadius: 48,
     rx: 48,
     ry: 48,

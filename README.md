@@ -30,6 +30,13 @@ $$\text{bladeY} = \text{player.y} + r \cdot \sin(\theta)$$
 ### 3. Bumerang Dönüşü
 Fırlatma anında yörünge açısı donar ve dönüş yuvası parlak bir işaretle gösterilir. Menzile ulaşınca, duvara ya da rakibe çarpınca bıçak bu yuvaya geri döner.
 
+### 3b. Özel Bıçak Türleri
+- 🪃 **Kavisli Bumerang** — Düz gitmez, yay çizerek savrulur; dönüş yolunda da hasar verir (aynı rakibe iki kez vurabilir).
+- ⛓️ **Zincirli Kama** — Çok hızlı ve kısa menzilli fırlar, arkasından zincir uzanır; vurduğu rakibi fırlatana doğru çeker ve hızla geri sarılır.
+
+### 3c. Sesler
+Fırlatma, vuruş ve bıçağın yuvaya dönüş sesleri **yalnızca kendi bıçağın** için çalar; rakiplerin atışları sessizdir. Sesler `client/tool/gen_sfx.py` ile sentezlenir (`python3 tool/gen_sfx.py`).
+
 ### 4. Darbe Efektleri
 Vuruş anında hedef flaş, kısa süre hit-stop, kamera sarsıntısı, kıvılcım partikülleri ve yüzen hasar yazısı tetiklenir.
 

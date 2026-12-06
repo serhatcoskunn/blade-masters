@@ -89,6 +89,10 @@ class PlayerStateModel {
   double aiMoveY;
   final Set<String> hitTargets;
 
+  /// Velocity from being yanked by a chain blade; decays every tick.
+  double pullVx = 0;
+  double pullVy = 0;
+
   /// Seconds since this entity last took a hit (drives HP regeneration).
   double sinceDamage = 99;
   int deathCount = 0;

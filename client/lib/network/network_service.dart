@@ -416,7 +416,7 @@ class NetworkService {
     _offElimCounter = 0;
     final spots = List.of(startSpawns())..shuffle(_random);
     final names = lobbyPlayers.value;
-    const blades = ['steel', 'crimson', 'emerald', 'lightning'];
+    final blades = kBladeCatalog.map((b) => b.id).toList();
     _simPlayers.clear();
     for (int i = 0; i < names.length; i++) {
       final s = spots[i % spots.length];
@@ -565,7 +565,7 @@ class NetworkService {
       if (ArenaSim.stepBlade(ent, spec, dt, _activeMap)) {
         onHit?.call(ent.bladeX, ent.bladeY, 0, 'wall', ent.id, '#ffffff');
       }
-      if (ent.bladeState == BladeCombatState.out) _checkBladeHits(ent, spec, me);
+      if (ArenaSim.bladeCanHit(ent, spec)) _checkBladeHits(ent, spec, me);
     }
 
     _updatePowerUps(dt);
@@ -642,9 +642,17 @@ class NetworkService {
       target.flashTimer = 0.16;
       target.sinceDamage = 0;
 
+      final chain = spec.kind == BladeKind.chain;
+      if (chain) {
+        // Hooked: yank the target towards the thrower and reel the chain in
+        ArenaSim.applyChainPull(target, ent.x, ent.y);
+        if (ent.bladeState == BladeCombatState.out) ent.bladeState = BladeCombatState.returning;
+      }
+
       if (target.shieldHits > 0) {
         target.shieldHits -= 1;
         onHit?.call(target.x, target.y, 0, target.id, ent.id, '#38bdf8');
+        if (chain) return;
         continue;
       }
 
@@ -666,11 +674,14 @@ class NetworkService {
         target.shieldHits = 0;
         target.bladeState = BladeCombatState.orbit;
         target.trail.clear();
+        target.pullVx = target.pullVy = 0;
         if (identical(target, me)) {
           _offlineInputDx = 0;
           _offlineInputDy = 0;
         }
       }
+      // A chain blade hooks only one target per throw
+      if (chain) return;
     }
   }
 

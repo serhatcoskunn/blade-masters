@@ -78,7 +78,7 @@ class ArenaSim {
       return false;
     }
 
-    final speed = (ent.isBot ? BotConfig.throwSpeed : spec.throwSpeed) * spec.speedMult;
+    final speed = spec.throwSpeed * spec.speedMult * (ent.isBot ? BotConfig.throwSpeedFactor : 1.0);
     switch (spec.kind) {
       case BladeKind.boomerang:
         ent.bladeSpin += 26.0 * dt;
@@ -117,7 +117,7 @@ class ArenaSim {
     final dx = slotX - ent.bladeX;
     final dy = slotY - ent.bladeY;
     final dist = hypot(dx, dy);
-    final returnStep = speed * (spec.kind == BladeKind.chain ? kChainReelMult : 1.18) * dt;
+    final returnStep = speed * returnMultFor(spec.kind) * dt;
     if (dist <= returnStep + 10) {
       ent.bladeState = BladeCombatState.orbit;
       ent.bladeAngle = ent.frozenAngle;

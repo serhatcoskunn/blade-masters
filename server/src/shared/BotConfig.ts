@@ -12,8 +12,8 @@ export const BOT_CONFIG = {
   maxHp: 105,
   /** Movement speed in units/s (players have 245). */
   moveSpeed: 185,
-  /** Speed of a bot's thrown blade before the blade's own speedMult. */
-  throwSpeed: 560,
+  /** Bots' thrown blades fly at this fraction of the blade's own speed. */
+  throwSpeedFactor: 0.82,
 
   // --- Seeing & thinking -----------------------------------------------------
   /** Seconds between movement decisions. Higher = clumsier, slower to react. */

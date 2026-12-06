@@ -15,6 +15,7 @@ import 'overlays/match_results_overlay.dart';
 import 'overlays/shop_modal_overlay.dart';
 import 'overlays/throw_button.dart';
 import 'overlays/tuning_drawer_overlay.dart';
+import 'overlays/victory_overlay.dart';
 import 'overlays/virtual_joystick.dart';
 import 'services/storage_service.dart';
 import 'services/fullscreen.dart';
@@ -69,6 +70,10 @@ class _GameScreenState extends State<GameScreen> {
   bool _showTuningDrawer = false;
   bool _showFight = false;
   Timer? _fightTimer;
+  // Winner's moment alone in the arena before the results screen
+  Timer? _victoryTimer;
+  bool _celebrating = false;
+  bool _lastStanding = false;
   int _placementBonus = 0;
   int _goldAtStart = 0;
   String _myName = '';
@@ -115,6 +120,7 @@ class _GameScreenState extends State<GameScreen> {
   @override
   void dispose() {
     _fightTimer?.cancel();
+    _victoryTimer?.cancel();
     _network.phase.removeListener(_onPhase);
     _network.disconnect();
     _disposeGameNotifiers(_game);
@@ -136,6 +142,14 @@ class _GameScreenState extends State<GameScreen> {
       _placementBonus = switch (rank) { 1 => 100, 2 => 60, 3 => 40, _ => 20 };
       StorageService.addGold(_placementBonus);
       _showTuningDrawer = false;
+      if (rank == 1 && standings.first.alive) {
+        _celebrating = true;
+        _lastStanding = standings.where((r) => r.alive).length == 1;
+        _victoryTimer?.cancel();
+        _victoryTimer = Timer(const Duration(milliseconds: 2600), () {
+          if (mounted) setState(() => _celebrating = false);
+        });
+      }
     }
     setState(() {});
   }
@@ -157,6 +171,8 @@ class _GameScreenState extends State<GameScreen> {
     _goldAtStart = StorageService.getGold();
     _placementBonus = 0;
     _showFight = false;
+    _victoryTimer?.cancel();
+    _celebrating = false;
 
     setState(() {
       _inLobby = false;
@@ -176,6 +192,8 @@ class _GameScreenState extends State<GameScreen> {
   void _returnToLobby() {
     _network.disconnect();
     _fightTimer?.cancel();
+    _victoryTimer?.cancel();
+    _celebrating = false;
     setState(() {
       _inLobby = true;
       _showShopModal = false;
@@ -244,7 +262,8 @@ class _GameScreenState extends State<GameScreen> {
               onWatch: () => setState(() => _watching = true),
               onLobby: _returnToLobby,
             ),
-          if (phase == MatchPhase.ended)
+          if (phase == MatchPhase.ended && _celebrating) VictoryOverlay(lastStanding: _lastStanding),
+          if (phase == MatchPhase.ended && !_celebrating)
             MatchResultsOverlay(
               standings: _network.results.value ?? const [],
               myId: _network.mySessionId,

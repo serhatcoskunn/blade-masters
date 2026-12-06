@@ -11,7 +11,8 @@ class BotConfig {
   // --- Body -------------------------------------------------------------------
   static const double maxHp = 105;
   static const double moveSpeed = 185;
-  static const double throwSpeed = 560;
+  /// Bots' thrown blades fly at this fraction of the blade's own speed.
+  static const double throwSpeedFactor = 0.82;
 
   // --- Seeing & thinking ------------------------------------------------------
   static const (double, double) thinkInterval = (0.35, 0.8);

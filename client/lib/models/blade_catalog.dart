@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 /// How a thrown blade travels (mirrors server/src/shared/BladeCatalog.ts).
 /// - straight:  flies straight, then comes back to its orbit slot
 /// - boomerang: curves along an arc and can hit again on the way back
-/// - chain:     fast, short throw on a chain that yanks a hit target closer
+/// - chain:     short throw on a chain that yanks a hit target closer
 enum BladeKind { straight, boomerang, chain }
 
 /// Boomerang: total heading change over the outward flight (radians).
@@ -14,8 +14,19 @@ const double kBoomerangTurn = math.pi * 0.6;
 /// Chain: speed the hit target is yanked towards the thrower (units/s).
 const double kChainPullSpeed = 520;
 
-/// Chain: how fast the chain reels back in, relative to its throw speed.
-const double kChainReelMult = 1.7;
+/// Every blade, whatever its kind or range, takes the same time to fly out
+/// and come back. Catalog throw speeds are set so that
+/// (range - orbitRadius) / throwSpeed == this many seconds.
+const double kThrowOutTime = 0.36;
+
+/// Return speed relative to the throw speed.
+const double kReturnMult = 1.18;
+
+/// A boomerang comes back along the chord of its arc, which is shorter than
+/// the arc itself, so it returns a bit slower to land at the same time.
+final double kBoomerangReturnMult = kReturnMult * math.sin(kBoomerangTurn / 2) / (kBoomerangTurn / 2);
+
+double returnMultFor(BladeKind kind) => kind == BladeKind.boomerang ? kBoomerangReturnMult : kReturnMult;
 
 /// Decay rate of a chain yank (per second).
 const double kPullDecay = 8;
@@ -103,7 +114,7 @@ final List<BladeSpec> kBladeCatalog = [
     edgeColor: const Color(0xFF38BDF8),
     trailColor: const Color(0x7338BDF8),
     orbitSpeed: 3.4,
-    throwSpeed: 680,
+    throwSpeed: 672,
     orbitRadius: 48,
   ),
   BladeSpec(
@@ -112,12 +123,12 @@ final List<BladeSpec> kBladeCatalog = [
     price: 100,
     damage: 48,
     range: 310,
-    speedMult: 0.96,
+    speedMult: 1.0,
     bladeColor: const Color(0xFFFCA5A5),
     edgeColor: const Color(0xFFEF4444),
     trailColor: const Color(0x7AEF4444),
     orbitSpeed: 3.4,
-    throwSpeed: 680,
+    throwSpeed: 728,
     orbitRadius: 48,
   ),
   BladeSpec(
@@ -126,12 +137,12 @@ final List<BladeSpec> kBladeCatalog = [
     price: 180,
     damage: 44,
     range: 355,
-    speedMult: 1.12,
+    speedMult: 1.0,
     bladeColor: const Color(0xFF86EFAC),
     edgeColor: const Color(0xFF22C55E),
     trailColor: const Color(0x7A22C55E),
     orbitSpeed: 3.4,
-    throwSpeed: 680,
+    throwSpeed: 853,
     orbitRadius: 48,
   ),
   BladeSpec(
@@ -140,12 +151,12 @@ final List<BladeSpec> kBladeCatalog = [
     price: 260,
     damage: 58,
     range: 340,
-    speedMult: 1.24,
+    speedMult: 1.0,
     bladeColor: const Color(0xFFFEF08A),
     edgeColor: const Color(0xFFEAB308),
     trailColor: const Color(0x8DFACC15),
     orbitSpeed: 3.4,
-    throwSpeed: 680,
+    throwSpeed: 811,
     orbitRadius: 48,
   ),
   BladeSpec(
@@ -161,14 +172,14 @@ final List<BladeSpec> kBladeCatalog = [
     edgeColor: const Color(0xFFF97316),
     trailColor: const Color(0x80F97316),
     orbitSpeed: 3.4,
-    throwSpeed: 620,
+    throwSpeed: 783,
     orbitRadius: 48,
   ),
   BladeSpec(
     id: 'chain',
     kind: BladeKind.chain,
     name: 'Zincirli Kama',
-    ability: 'Hızlı fırlar, vurduğunu kendine çeker',
+    ability: 'Vurduğunu kendine çeker',
     price: 420,
     damage: 46,
     range: 260,
@@ -177,7 +188,7 @@ final List<BladeSpec> kBladeCatalog = [
     edgeColor: const Color(0xFFA855F7),
     trailColor: const Color(0x80A855F7),
     orbitSpeed: 3.4,
-    throwSpeed: 900,
+    throwSpeed: 589,
     orbitRadius: 48,
   ),
 ];

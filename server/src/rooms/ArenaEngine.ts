@@ -4,7 +4,7 @@ import {
   BladeKind,
   BOOMERANG_TURN,
   CHAIN_PULL_SPEED,
-  CHAIN_REEL_MULT,
+  returnMultFor,
 } from '../shared/BladeCatalog';
 import { BOT_CONFIG, randomIn } from '../shared/BotConfig';
 import {
@@ -414,6 +414,7 @@ export class ArenaEngine {
         this.tickWaiting(dt);
         break;
       case 'countdown':
+        this.spinIdleBlades(dt);
         this.countdown -= dt;
         if (this.countdown <= 0) {
           this.phase = 'playing';
@@ -440,6 +441,18 @@ export class ArenaEngine {
           this.onEmpty?.();
         }
         break;
+    }
+  }
+
+  /** Before the fight starts the blades keep circling their owners. */
+  private spinIdleBlades(dt: number) {
+    for (const player of this.players.values()) {
+      const bb = player.blade;
+      if (bb.state !== 'orbit') continue;
+      bb.angle = (bb.angle + bb.orbitSpeed * dt) % (Math.PI * 2);
+      bb.spin = bb.angle;
+      bb.x = player.x + bb.orbitRadius * Math.cos(bb.angle);
+      bb.y = player.y + bb.orbitRadius * Math.sin(bb.angle);
     }
   }
 
@@ -679,7 +692,7 @@ export class ArenaEngine {
 
   private updateBladePhysics(player: EnginePlayer, dt: number) {
     const bb = player.blade;
-    const speed = (player.isBot ? BOT_CONFIG.throwSpeed : bb.throwSpeed) * bb.speedMult;
+    const speed = bb.throwSpeed * bb.speedMult * (player.isBot ? BOT_CONFIG.throwSpeedFactor : 1);
 
     if (bb.state === 'orbit') {
       bb.angle = (bb.angle + bb.orbitSpeed * dt) % (Math.PI * 2);
@@ -728,7 +741,7 @@ export class ArenaEngine {
       const dx = slotX - bb.x;
       const dy = slotY - bb.y;
       const dist = Math.hypot(dx, dy);
-      const returnStep = speed * (bb.kind === 'chain' ? CHAIN_REEL_MULT : 1.18) * dt;
+      const returnStep = speed * returnMultFor(bb.kind) * dt;
 
       if (dist <= returnStep + 10) {
         bb.x = slotX;

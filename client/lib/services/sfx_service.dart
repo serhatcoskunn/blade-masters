@@ -103,17 +103,31 @@ class SfxService {
 /// Track: "Fast Fight / Battle Music (looped)" — CC0, from OpenGameArt
 /// (see assets/AUDIO_CREDITS.md). The loop seam was cross-faded so it
 /// repeats without a click.
+///
+/// On Android the music runs on a native MediaPlayer (MainActivity.kt):
+/// audioplayers looped it on the main thread and the game froze each time
+/// the track wrapped around. iOS / web keep using FlameAudio.bgm.
 class MusicService {
   MusicService._();
 
+  static const MethodChannel _channel = MethodChannel('orbitblade/sfx');
   static const String _track = 'battle_loop.wav';
   static const double _volume = 0.32;
   static bool _ready = false;
   static bool _playing = false;
+  static Future<void>? _nativeLoad;
+
+  static bool get _useNative => SfxService._useNative;
 
   static Future<void> _init() async {
     if (_ready) return;
     _ready = true;
+    if (_useNative) {
+      _nativeLoad = _channel
+          .invokeMethod<void>('musicLoad', {'asset': 'assets/audio/$_track'})
+          .catchError((Object e) => debugPrint('Music preload failed: $e'));
+      return;
+    }
     // Pauses with the app in the background and resumes on return
     FlameAudio.bgm.initialize();
     try {
@@ -126,6 +140,17 @@ class MusicService {
   static void startMatch() {
     if (_playing) return;
     _playing = true;
+    if (_useNative) {
+      (_nativeLoad ?? Future<void>.value()).then((_) {
+        // Stopped again before the track finished loading
+        if (!_playing) return null;
+        return _channel.invokeMethod<void>('musicPlay', {'volume': _volume});
+      }).catchError((Object e) {
+        _playing = false;
+        debugPrint('Music play failed: $e');
+      });
+      return;
+    }
     FlameAudio.bgm.play(_track, volume: _volume).catchError((Object e) {
       _playing = false;
       debugPrint('Music play failed: $e');
@@ -135,6 +160,10 @@ class MusicService {
   static void stop() {
     if (!_playing) return;
     _playing = false;
+    if (_useNative) {
+      _channel.invokeMethod<void>('musicStop').catchError((Object e) => debugPrint('Music stop failed: $e'));
+      return;
+    }
     FlameAudio.bgm.stop().catchError((Object e) => debugPrint('Music stop failed: $e'));
   }
 }

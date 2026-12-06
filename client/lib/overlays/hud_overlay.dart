@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../game/orbit_blade_game.dart';
+import '../l10n/strings.dart';
 import '../models/game_models.dart';
 import 'fullscreen_button.dart';
 
@@ -40,7 +41,7 @@ class HudOverlay extends StatelessWidget {
               child: RepaintBoundary(child: _CenterInfo(game: game)),
             ),
             Align(
-              alignment: const Alignment(0, -0.35),
+              alignment: const Alignment(0, -0.62),
               child: IgnorePointer(child: _ShowdownBanner(game: game)),
             ),
             Align(
@@ -73,7 +74,9 @@ class HudOverlay extends StatelessWidget {
   }
 }
 
-/// "HESAPLAŞMA – Son 2 kişi": pops in when only 2 players are left, then fades.
+/// "HESAPLAŞMA – Son 2 kişi": pops in when only 2 players are left, then
+/// fades. Translucent text only, no panel, and kept high on the screen, so
+/// it never hides an incoming blade during the fight.
 class _ShowdownBanner extends StatefulWidget {
   final OrbitBladeGame game;
   const _ShowdownBanner({required this.game});
@@ -83,7 +86,10 @@ class _ShowdownBanner extends StatefulWidget {
 }
 
 class _ShowdownBannerState extends State<_ShowdownBanner> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
+  static const double _secs = 2.0;
+  static const double _maxOpacity = 0.7;
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 2000));
 
   @override
   void initState() {
@@ -105,36 +111,27 @@ class _ShowdownBannerState extends State<_ShowdownBanner> with SingleTickerProvi
     return AnimatedBuilder(
       animation: _c,
       builder: (_, child) {
-        final t = _c.value * 2.6;
+        final t = _c.value * _secs;
         if (!_c.isAnimating || t <= 0) return const SizedBox.shrink();
-        final inT = (t / 0.3).clamp(0.0, 1.0);
-        final outT = ((2.6 - t) / 0.5).clamp(0.0, 1.0);
+        final inT = (t / 0.25).clamp(0.0, 1.0);
+        final outT = ((_secs - t) / 0.6).clamp(0.0, 1.0);
         return Opacity(
-          opacity: inT < outT ? inT : outT,
-          child: Transform.scale(scale: 0.6 + 0.4 * Curves.easeOutBack.transform(inT), child: child),
+          opacity: _maxOpacity * (inT < outT ? inT : outT),
+          child: Transform.scale(scale: 0.7 + 0.3 * Curves.easeOutBack.transform(inT), child: child),
         );
       },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 10),
-        decoration: BoxDecoration(
-          color: const Color(0xE6101626),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFF59E0B), width: 3),
-          boxShadow: const [BoxShadow(color: Color(0x99000000), offset: Offset(0, 4))],
-        ),
-        child: const Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'HESAPLAŞMA',
-              style: TextStyle(fontFamily: 'LilitaOne', fontSize: 34, letterSpacing: 2, color: Color(0xFFFBBF24), shadows: kBrawlShadows),
-            ),
-            Text(
-              'Son 2 kişi',
-              style: TextStyle(fontFamily: 'LilitaOne', fontSize: 18, color: Colors.white, shadows: kBrawlShadows),
-            ),
-          ],
-        ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            L10n.showdown,
+            style: const TextStyle(fontFamily: 'LilitaOne', fontSize: 30, letterSpacing: 2, color: Color(0xFFFBBF24), shadows: kBrawlShadows),
+          ),
+          Text(
+            L10n.lastTwo,
+            style: const TextStyle(fontFamily: 'LilitaOne', fontSize: 16, color: Colors.white, shadows: kBrawlShadows),
+          ),
+        ],
       ),
     );
   }

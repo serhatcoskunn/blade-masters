@@ -2,7 +2,7 @@
  * How a thrown blade travels:
  * - straight:  flies straight, then comes back to its orbit slot
  * - boomerang: curves along an arc and can hit again on the way back
- * - chain:     fast, short throw on a chain that yanks a hit target closer
+ * - chain:     short throw on a chain that yanks a hit target closer
  */
 export type BladeKind = 'straight' | 'boomerang' | 'chain';
 
@@ -10,8 +10,23 @@ export type BladeKind = 'straight' | 'boomerang' | 'chain';
 export const BOOMERANG_TURN = Math.PI * 0.6;
 /** Chain: speed the hit target is yanked towards the thrower (units/s). */
 export const CHAIN_PULL_SPEED = 520;
-/** Chain: how fast the chain reels back in, relative to its throw speed. */
-export const CHAIN_REEL_MULT = 1.7;
+/**
+ * Every blade, whatever its kind or range, takes the same time to fly out
+ * and come back. Catalog throw speeds are set so that
+ * (range - orbitRadius) / throwSpeed == this many seconds.
+ */
+export const THROW_OUT_TIME = 0.36;
+/** Return speed relative to the throw speed. */
+export const RETURN_MULT = 1.18;
+/**
+ * A boomerang comes back along the chord of its arc, which is shorter than
+ * the arc itself, so it returns a bit slower to land at the same time.
+ */
+export const BOOMERANG_RETURN_MULT = (RETURN_MULT * Math.sin(BOOMERANG_TURN / 2)) / (BOOMERANG_TURN / 2);
+
+export function returnMultFor(kind: BladeKind): number {
+  return kind === 'boomerang' ? BOOMERANG_RETURN_MULT : RETURN_MULT;
+}
 
 export interface BladeSpec {
   id: string;
@@ -42,7 +57,7 @@ export const BLADE_CATALOG: BladeSpec[] = [
     trailColor: 'rgba(56, 189, 248, 0.45)',
     damage: 38,
     orbitSpeed: 3.4,
-    throwSpeed: 680,
+    throwSpeed: 672,
     range: 290,
     speedMult: 1.0,
     orbitRadius: 48,
@@ -59,9 +74,9 @@ export const BLADE_CATALOG: BladeSpec[] = [
     trailColor: 'rgba(239, 68, 68, 0.48)',
     damage: 48,
     orbitSpeed: 3.4,
-    throwSpeed: 680,
+    throwSpeed: 728,
     range: 310,
-    speedMult: 0.96,
+    speedMult: 1.0,
     orbitRadius: 48,
     rx: 48,
     ry: 48,
@@ -76,9 +91,9 @@ export const BLADE_CATALOG: BladeSpec[] = [
     trailColor: 'rgba(34, 197, 94, 0.48)',
     damage: 44,
     orbitSpeed: 3.4,
-    throwSpeed: 680,
+    throwSpeed: 853,
     range: 355,
-    speedMult: 1.12,
+    speedMult: 1.0,
     orbitRadius: 48,
     rx: 48,
     ry: 48,
@@ -93,9 +108,9 @@ export const BLADE_CATALOG: BladeSpec[] = [
     trailColor: 'rgba(250, 204, 21, 0.55)',
     damage: 58,
     orbitSpeed: 3.4,
-    throwSpeed: 680,
+    throwSpeed: 811,
     range: 340,
-    speedMult: 1.24,
+    speedMult: 1.0,
     orbitRadius: 48,
     rx: 48,
     ry: 48,
@@ -110,7 +125,7 @@ export const BLADE_CATALOG: BladeSpec[] = [
     trailColor: 'rgba(249, 115, 22, 0.5)',
     damage: 34,
     orbitSpeed: 3.4,
-    throwSpeed: 620,
+    throwSpeed: 783,
     range: 330,
     speedMult: 1.0,
     orbitRadius: 48,
@@ -127,7 +142,7 @@ export const BLADE_CATALOG: BladeSpec[] = [
     trailColor: 'rgba(168, 85, 247, 0.5)',
     damage: 46,
     orbitSpeed: 3.4,
-    throwSpeed: 900,
+    throwSpeed: 589,
     range: 260,
     speedMult: 1.0,
     orbitRadius: 48,

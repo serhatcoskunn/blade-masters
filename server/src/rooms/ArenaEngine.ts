@@ -6,6 +6,7 @@ import {
   CHAIN_PULL_SPEED,
   CHAIN_REEL_MULT,
 } from '../shared/BladeCatalog';
+import { BOT_CONFIG, randomIn } from '../shared/BotConfig';
 import {
   getMapConfig,
   MapConfig,
@@ -117,6 +118,14 @@ export class EnginePlayer {
   aiTimer: number = 0.5;
   aiMoveX: number = 0;
   aiMoveY: number = 0;
+  /** Seconds the current target has been in sight and range. */
+  aiSeen: number = 0;
+  /** Sight time needed before throwing (rolled from BOT_CONFIG.reactionTime). */
+  aiReaction: number = 0;
+  /** Aim mistake for the next throw (radians). */
+  aiAimOffset: number = 0;
+  /** Time left before the bot may throw again. */
+  aiCooldown: number = 0;
 }
 
 export class EnginePowerUp {
@@ -306,9 +315,10 @@ export class ArenaEngine {
     bot.id = `bot_${Math.random().toString(36).substring(2, 8)}`;
     bot.name = this.pickBotName();
     bot.isBot = true;
-    bot.hp = bot.maxHp = 105;
-    bot.speed = 185;
-    bot.aiTimer = 0.4 + Math.random() * 0.6;
+    bot.hp = bot.maxHp = BOT_CONFIG.maxHp;
+    bot.speed = BOT_CONFIG.moveSpeed;
+    bot.aiTimer = randomIn(BOT_CONFIG.thinkInterval);
+    this.rollBotAim(bot);
     const blades = BLADE_CATALOG.map((b) => b.id);
     this.applyBlade(bot, blades[Math.floor(Math.random() * blades.length)]);
     this.players.set(bot.id, bot);
@@ -600,7 +610,7 @@ export class ArenaEngine {
     for (const p of this.players.values()) {
       if (p.id === bot.id || !p.alive) continue;
       const d = Math.hypot(p.x - bot.x, p.y - bot.y);
-      const score = p.isBot ? d * 1.3 : d;
+      const score = p.isBot ? d * BOT_CONFIG.preferPlayersBias : d;
       if (score < bestScore) {
         bestScore = score;
         best = p;
@@ -609,29 +619,37 @@ export class ArenaEngine {
     return best;
   }
 
+  /** Picks the reaction delay and aim mistake for the bot's next throw. */
+  private rollBotAim(bot: EnginePlayer) {
+    bot.aiReaction = randomIn(BOT_CONFIG.reactionTime);
+    bot.aiAimOffset = (Math.random() * 2 - 1) * BOT_CONFIG.aimError;
+  }
+
   private updateBotAI(bot: EnginePlayer, player: EnginePlayer, dt: number) {
+    const cfg = BOT_CONFIG;
     bot.aiTimer -= dt;
-    const canSeePlayer = !player.inBush || Math.hypot(player.x - bot.x, player.y - bot.y) < 110;
-    const lowHp = bot.hp < bot.maxHp * 0.3;
+    const distToTarget = Math.hypot(player.x - bot.x, player.y - bot.y);
+    const canSeePlayer = !player.inBush || distToTarget < cfg.bushSightRange;
+    const lowHp = bot.hp < bot.maxHp * cfg.retreatHpRatio;
     const targetX = canSeePlayer ? player.x : WORLD_W / 2;
     const targetY = canSeePlayer ? player.y : WORLD_H / 2;
 
     if (bot.aiTimer <= 0) {
-      bot.aiTimer = 0.35 + Math.random() * 0.45;
+      bot.aiTimer = randomIn(cfg.thinkInterval);
       const dx = targetX - bot.x;
       const dy = targetY - bot.y;
       const dist = Math.hypot(dx, dy) || 1;
-      const strafe = (Math.random() - 0.5) * 1.3;
+      const strafe = (Math.random() - 0.5) * cfg.strafeAmount;
       const baseAngle = Math.atan2(dy, dx);
 
-      if (lowHp && dist < 320) {
+      if (lowHp && dist < cfg.retreatDistance) {
         // Back off to regenerate, like a person would
         bot.aiMoveX = -Math.cos(baseAngle + strafe * 0.5);
         bot.aiMoveY = -Math.sin(baseAngle + strafe * 0.5);
-      } else if (dist > 230) {
+      } else if (dist > cfg.chaseDistance) {
         bot.aiMoveX = Math.cos(baseAngle + strafe * 0.4);
         bot.aiMoveY = Math.sin(baseAngle + strafe * 0.4);
-      } else if (dist < 145) {
+      } else if (dist < cfg.keepAwayDistance) {
         bot.aiMoveX = -Math.cos(baseAngle) + Math.cos(baseAngle + Math.PI / 2) * strafe;
         bot.aiMoveY = -Math.sin(baseAngle) + Math.sin(baseAngle + Math.PI / 2) * strafe;
       } else {
@@ -640,22 +658,28 @@ export class ArenaEngine {
       }
     }
 
-    // Throw when the orbiting blade lines up with the target
-    if (bot.blade.state === 'orbit' && canSeePlayer) {
-      const dx = player.x - bot.x;
-      const dy = player.y - bot.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 310) {
-        const desiredAngle = Math.atan2(dy, dx);
-        const diff = Math.abs(Math.atan2(Math.sin(bot.blade.angle - desiredAngle), Math.cos(bot.blade.angle - desiredAngle)));
-        if (diff < 0.18) this.throwBlade(bot);
-      }
+    // Throwing: needs a moment to react, waits out a cooldown, and aims a bit off
+    if (bot.blade.state !== 'orbit') return;
+    if (bot.aiCooldown > 0) bot.aiCooldown -= dt;
+    if (!canSeePlayer || distToTarget >= cfg.throwRange) {
+      bot.aiSeen = 0;
+      return;
+    }
+    bot.aiSeen += dt;
+    if (bot.aiSeen < bot.aiReaction || bot.aiCooldown > 0) return;
+
+    const desiredAngle = Math.atan2(player.y - bot.y, player.x - bot.x) + bot.aiAimOffset;
+    const diff = Math.abs(Math.atan2(Math.sin(bot.blade.angle - desiredAngle), Math.cos(bot.blade.angle - desiredAngle)));
+    if (diff < cfg.throwAlignTolerance) {
+      this.throwBlade(bot);
+      bot.aiCooldown = randomIn(cfg.throwCooldown);
+      this.rollBotAim(bot);
     }
   }
 
   private updateBladePhysics(player: EnginePlayer, dt: number) {
     const bb = player.blade;
-    const speed = (player.isBot ? 560 : bb.throwSpeed) * bb.speedMult;
+    const speed = (player.isBot ? BOT_CONFIG.throwSpeed : bb.throwSpeed) * bb.speedMult;
 
     if (bb.state === 'orbit') {
       bb.angle = (bb.angle + bb.orbitSpeed * dt) % (Math.PI * 2);

@@ -89,6 +89,12 @@ class PlayerStateModel {
   double aiMoveY;
   final Set<String> hitTargets;
 
+  /// Bot throwing state: sight time, reaction needed, aim mistake, cooldown.
+  double aiSeen = 0;
+  double aiReaction = 0;
+  double aiAimOffset = 0;
+  double aiCooldown = 0;
+
   /// Velocity from being yanked by a chain blade; decays every tick.
   double pullVx = 0;
   double pullVy = 0;

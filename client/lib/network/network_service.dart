@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../game/sim.dart';
 import '../models/blade_catalog.dart';
+import '../models/bot_config.dart';
 import '../models/game_models.dart';
 import '../models/map_config.dart';
 
@@ -428,16 +429,17 @@ class NetworkService {
         x: s.dx,
         y: s.dy,
         facing: math.atan2(kWorldHeight / 2 - s.dy, kWorldWidth / 2 - s.dx),
-        hp: isMe ? 130 : 105,
-        maxHp: isMe ? 130 : 105,
-        speed: isMe ? 245 : 185,
+        hp: isMe ? 130 : BotConfig.maxHp,
+        maxHp: isMe ? 130 : BotConfig.maxHp,
+        speed: isMe ? 245 : BotConfig.moveSpeed,
         isBot: !isMe,
         bladeId: isMe ? _offlineBlade : blades[_random.nextInt(blades.length)],
         bladeAngle: angle,
         bladeSpin: angle,
         orbitRadius: isMe ? getBladeSpecById(_offlineBlade).orbitRadius : 48,
-        aiThinkTimer: 0.4 + _random.nextDouble() * 0.6,
+        aiThinkTimer: BotConfig.randomIn(BotConfig.thinkInterval, _random),
       );
+      if (!isMe) _rollBotAim(p);
       p.bladeX = p.x + math.cos(angle) * p.orbitRadius;
       p.bladeY = p.y + math.sin(angle) * p.orbitRadius;
       p.renderX = p.x;
@@ -577,7 +579,7 @@ class NetworkService {
     for (final p in _simPlayers) {
       if (p.id == bot.id || !p.alive) continue;
       final d = hypot(p.x - bot.x, p.y - bot.y);
-      final score = p.isBot ? d * 1.3 : d;
+      final score = p.isBot ? d * BotConfig.preferPlayersBias : d;
       if (score < bestScore) {
         bestScore = score;
         best = p;
@@ -586,29 +588,36 @@ class NetworkService {
     return best ?? bot;
   }
 
+  /// Picks the reaction delay and aim mistake for the bot's next throw.
+  void _rollBotAim(PlayerStateModel bot) {
+    bot.aiReaction = BotConfig.randomIn(BotConfig.reactionTime, _random);
+    bot.aiAimOffset = (_random.nextDouble() * 2 - 1) * BotConfig.aimError;
+  }
+
   void _updateBotAI(PlayerStateModel bot, PlayerStateModel target, double dt) {
     if (identical(bot, target)) return;
     bot.aiThinkTimer -= dt;
-    final canSee = !target.inBush || hypot(target.x - bot.x, target.y - bot.y) < 110;
-    final lowHp = bot.hp < bot.maxHp * 0.3;
+    final distToTarget = hypot(target.x - bot.x, target.y - bot.y);
+    final canSee = !target.inBush || distToTarget < BotConfig.bushSightRange;
+    final lowHp = bot.hp < bot.maxHp * BotConfig.retreatHpRatio;
     final targetX = canSee ? target.x : kWorldWidth / 2;
     final targetY = canSee ? target.y : kWorldHeight / 2;
 
     if (bot.aiThinkTimer <= 0) {
-      bot.aiThinkTimer = 0.35 + _random.nextDouble() * 0.45;
+      bot.aiThinkTimer = BotConfig.randomIn(BotConfig.thinkInterval, _random);
       final dx = targetX - bot.x;
       final dy = targetY - bot.y;
       final dist = math.max(1.0, hypot(dx, dy));
-      final strafe = (_random.nextDouble() - 0.5) * 1.3;
+      final strafe = (_random.nextDouble() - 0.5) * BotConfig.strafeAmount;
       final baseAngle = math.atan2(dy, dx);
 
-      if (lowHp && dist < 320) {
+      if (lowHp && dist < BotConfig.retreatDistance) {
         bot.aiMoveX = -math.cos(baseAngle + strafe * 0.5);
         bot.aiMoveY = -math.sin(baseAngle + strafe * 0.5);
-      } else if (dist > 230) {
+      } else if (dist > BotConfig.chaseDistance) {
         bot.aiMoveX = math.cos(baseAngle + strafe * 0.4);
         bot.aiMoveY = math.sin(baseAngle + strafe * 0.4);
-      } else if (dist < 145) {
+      } else if (dist < BotConfig.keepAwayDistance) {
         bot.aiMoveX = -math.cos(baseAngle) + math.cos(baseAngle + math.pi / 2) * strafe;
         bot.aiMoveY = -math.sin(baseAngle) + math.sin(baseAngle + math.pi / 2) * strafe;
       } else {
@@ -618,14 +627,22 @@ class NetworkService {
       }
     }
 
-    if (bot.bladeState == BladeCombatState.orbit && canSee) {
-      final dx = target.x - bot.x;
-      final dy = target.y - bot.y;
-      if (hypot(dx, dy) < 310) {
-        final desired = math.atan2(dy, dx);
-        final diff = math.atan2(math.sin(bot.bladeAngle - desired), math.cos(bot.bladeAngle - desired));
-        if (diff.abs() < 0.18) ArenaSim.throwBlade(bot);
-      }
+    // Throwing: needs a moment to react, waits out a cooldown, and aims a bit off
+    if (bot.bladeState != BladeCombatState.orbit) return;
+    if (bot.aiCooldown > 0) bot.aiCooldown -= dt;
+    if (!canSee || distToTarget >= BotConfig.throwRange) {
+      bot.aiSeen = 0;
+      return;
+    }
+    bot.aiSeen += dt;
+    if (bot.aiSeen < bot.aiReaction || bot.aiCooldown > 0) return;
+
+    final desired = math.atan2(target.y - bot.y, target.x - bot.x) + bot.aiAimOffset;
+    final diff = math.atan2(math.sin(bot.bladeAngle - desired), math.cos(bot.bladeAngle - desired));
+    if (diff.abs() < BotConfig.throwAlignTolerance) {
+      ArenaSim.throwBlade(bot);
+      bot.aiCooldown = BotConfig.randomIn(BotConfig.throwCooldown, _random);
+      _rollBotAim(bot);
     }
   }
 

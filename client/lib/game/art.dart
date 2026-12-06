@@ -340,7 +340,147 @@ class GameArt {
   // Blades
   // ---------------------------------------------------------------------------
 
-  Sprite blade(BladeSpec spec) => _blades[spec.id] ??= _bake(64, 44, spriteScale, 30, 22, (c) => _paintBlade(c, spec));
+  Sprite blade(BladeSpec spec) => _blades[spec.id] ??= _bake(64, 44, spriteScale, 30, 22, (c) {
+        switch (spec.kind) {
+          case BladeKind.boomerang:
+            _paintBoomerang(c, spec);
+          case BladeKind.chain:
+            _paintKunai(c, spec);
+          case BladeKind.straight:
+            _paintBlade(c, spec);
+        }
+      });
+
+  static const Color _ink = Color(0xFF111827);
+
+  /// Two-armed boomerang centred on its spin axis.
+  static void _paintBoomerang(Canvas c, BladeSpec spec) {
+    c.translate(30, 22);
+    final body = Path()
+      ..moveTo(14, -19)
+      ..quadraticBezierTo(-8, -18, -17, 0)
+      ..quadraticBezierTo(-8, 18, 14, 19)
+      ..quadraticBezierTo(22, 14, 12, 7.5)
+      ..quadraticBezierTo(2, 5.5, -2, 0)
+      ..quadraticBezierTo(2, -5.5, 12, -7.5)
+      ..quadraticBezierTo(22, -14, 14, -19)
+      ..close();
+    final hsl = HSLColor.fromColor(spec.edgeColor);
+    final light = hsl.withLightness((hsl.lightness + 0.2).clamp(0.0, 0.9)).toColor();
+    final dark = hsl.withLightness((hsl.lightness - 0.2).clamp(0.05, 1.0)).toColor();
+    c.drawPath(
+      body,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [light, spec.edgeColor, dark],
+        ).createShader(body.getBounds()),
+    );
+    // Painted stripes across each arm
+    final stripe = Paint()
+      ..color = spec.bladeColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round;
+    c.drawLine(const Offset(5, -15.5), const Offset(7, -8.5), stripe);
+    c.drawLine(const Offset(5, 15.5), const Offset(7, 8.5), stripe);
+    c.drawLine(const Offset(-8, -10.5), const Offset(-3, -4.5), stripe);
+    c.drawLine(const Offset(-8, 10.5), const Offset(-3, 4.5), stripe);
+    // Highlight along the leading edge
+    c.drawPath(
+      Path()
+        ..moveTo(11, -16.5)
+        ..quadraticBezierTo(-5, -15, -13, -1),
+      Paint()
+        ..color = const Color(0x99FFFFFF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round,
+    );
+    c.drawPath(
+      body,
+      Paint()
+        ..color = _ink
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  /// Chain kunai: the tip points along +x, the chain ring sits at the back.
+  static void _paintKunai(Canvas c, BladeSpec spec) {
+    c.translate(30, 22);
+    final head = Path()
+      ..moveTo(27, 0)
+      ..quadraticBezierTo(14, -9, 2, -8)
+      ..lineTo(-1, 0)
+      ..lineTo(2, 8)
+      ..quadraticBezierTo(14, 9, 27, 0)
+      ..close();
+    final hsl = HSLColor.fromColor(spec.edgeColor);
+    final dark = hsl.withLightness((hsl.lightness - 0.22).clamp(0.05, 1.0)).toColor();
+    c.drawPath(
+      head,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.white, spec.bladeColor, Color.lerp(spec.bladeColor, const Color(0xFF475569), 0.5)!],
+          stops: const [0.0, 0.45, 1.0],
+        ).createShader(head.getBounds()),
+    );
+    // Centre ridge
+    c.drawLine(
+      const Offset(24, 0),
+      const Offset(1, 0),
+      Paint()
+        ..color = spec.edgeColor
+        ..strokeWidth = 2.0
+        ..strokeCap = StrokeCap.round,
+    );
+    c.drawPath(
+      head,
+      Paint()
+        ..color = _ink
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeJoin = StrokeJoin.round,
+    );
+    // Wrapped grip
+    final grip = RRect.fromRectAndRadius(const Rect.fromLTWH(-14, -3.4, 14, 6.8), const Radius.circular(2));
+    c.drawRRect(grip, Paint()..color = dark);
+    final wrap = Paint()
+      ..color = spec.edgeColor
+      ..strokeWidth = 1.6;
+    for (double x = -12; x < 0; x += 3.5) {
+      c.drawLine(Offset(x, -3.2), Offset(x + 2, 3.2), wrap);
+    }
+    c.drawRRect(
+      grip,
+      Paint()
+        ..color = _ink
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8,
+    );
+    // Pommel ring the chain hooks into
+    c.drawCircle(
+      const Offset(-19, 0),
+      4.6,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.2,
+    );
+    c.drawCircle(
+      const Offset(-19, 0),
+      4.6,
+      Paint()
+        ..color = _ink
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+  }
 
   static void _paintBlade(Canvas c, BladeSpec spec) {
     c.translate(30, 22);

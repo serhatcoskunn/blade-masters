@@ -1,4 +1,11 @@
-import { getBladeSpec, BLADE_CATALOG } from '../shared/BladeCatalog';
+import {
+  getBladeSpec,
+  BLADE_CATALOG,
+  BladeKind,
+  BOOMERANG_TURN,
+  CHAIN_PULL_SPEED,
+  CHAIN_REEL_MULT,
+} from '../shared/BladeCatalog';
 import {
   getMapConfig,
   MapConfig,
@@ -40,6 +47,8 @@ const REGEN_DELAY = 3;
 /** Fraction of max HP regained per second (x1.6 while standing still). */
 const REGEN_RATE = 0.06;
 const POWERUP_RESPAWN = 9;
+/** Decay rate of a chain yank (per second); total pull ≈ speed / decay. */
+const PULL_DECAY = 8;
 
 export type MatchPhase = 'waiting' | 'countdown' | 'playing' | 'ended';
 
@@ -73,6 +82,9 @@ export class EnginePlayer {
   inBush: boolean = false;
   flash: number = 0;
   sinceDamage: number = 99;
+  /** Velocity from being yanked by a chain blade; decays every tick. */
+  pullVx: number = 0;
+  pullVy: number = 0;
   /** Eliminated players stay out until the match ends (no respawn). */
   alive: boolean = true;
   /** 1 for the first player knocked out, 2 for the next, ... */
@@ -80,6 +92,7 @@ export class EnginePlayer {
 
   blade = {
     state: 'orbit' as 'orbit' | 'out' | 'return',
+    kind: 'straight' as BladeKind,
     angle: 0,
     frozenAngle: 0,
     spin: 0,
@@ -268,6 +281,7 @@ export class ArenaEngine {
     const spec = getBladeSpec(bladeId);
     player.bladeId = spec.id;
     const b = player.blade;
+    b.kind = spec.kind;
     b.orbitRadius = spec.orbitRadius;
     b.orbitSpeed = spec.orbitSpeed;
     b.throwSpeed = spec.throwSpeed;
@@ -444,6 +458,7 @@ export class ArenaEngine {
     player.elimOrder = ++this.elimCounter;
     player.inputDx = player.inputDy = 0;
     player.vx = player.vy = 0;
+    player.pullVx = player.pullVy = 0;
     player.dmgTimer = 0;
     player.shieldHits = 0;
     player.blade.state = 'orbit';
@@ -470,6 +485,7 @@ export class ArenaEngine {
     player.sinceDamage = 99;
     player.inputDx = 0;
     player.inputDy = 0;
+    player.pullVx = player.pullVy = 0;
     player.blade.state = 'orbit';
     player.blade.hitTargets.clear();
     resolveWallCollisions(player, this.mapConfig);
@@ -554,8 +570,14 @@ export class ArenaEngine {
         player.vy = 0;
       }
 
-      player.x += player.vx * dt;
-      player.y += player.vy * dt;
+      player.x += (player.vx + player.pullVx) * dt;
+      player.y += (player.vy + player.pullVy) * dt;
+      if (player.pullVx !== 0 || player.pullVy !== 0) {
+        const decay = Math.exp(-PULL_DECAY * dt);
+        player.pullVx *= decay;
+        player.pullVy *= decay;
+        if (Math.abs(player.pullVx) + Math.abs(player.pullVy) < 4) player.pullVx = player.pullVy = 0;
+      }
       resolveWallCollisions(player, this.mapConfig);
 
       player.inBush = isInsideBush(player.x, player.y, this.mapConfig);
@@ -641,14 +663,27 @@ export class ArenaEngine {
       bb.x = player.x + bb.orbitRadius * Math.cos(bb.angle);
       bb.y = player.y + bb.orbitRadius * Math.sin(bb.angle);
     } else if (bb.state === 'out') {
-      bb.spin += 18 * dt;
+      // Boomerangs whirl faster; a chain blade points where it flies
+      if (bb.kind === 'boomerang') bb.spin += 26 * dt;
+      else if (bb.kind === 'chain') bb.spin = Math.atan2(bb.dirY, bb.dirX);
+      else bb.spin += 18 * dt;
+
       const step = speed * dt;
+      if (bb.kind === 'boomerang') {
+        // Heading bends at a constant rate so the throw draws an arc
+        const turn = (BOOMERANG_TURN * step) / Math.max(1, bb.range - bb.orbitRadius);
+        const c = Math.cos(turn);
+        const s = Math.sin(turn);
+        const nx = bb.dirX * c - bb.dirY * s;
+        bb.dirY = bb.dirX * s + bb.dirY * c;
+        bb.dirX = nx;
+      }
       bb.x += bb.dirX * step;
       bb.y += bb.dirY * step;
       bb.traveled += step;
 
       if (bladeHitsWall(bb.x, bb.y, this.mapConfig, 12) || bb.traveled >= bb.range) {
-        bb.state = 'return';
+        this.startReturn(player);
         this.broadcast('hit', {
           x: bb.x,
           y: bb.y,
@@ -660,64 +695,16 @@ export class ArenaEngine {
         return;
       }
 
-      this.players.forEach((target) => {
-        if (target.id === player.id || !target.alive || target.hp <= 0 || bb.hitTargets.has(target.id)) return;
-        if (bb.state !== 'out') return;
-
-        const dx = bb.x - target.x;
-        const dy = bb.y - target.y;
-        const hitR = target.radius + 18;
-        if (dx * dx + dy * dy > hitR * hitR) return;
-
-        bb.hitTargets.add(target.id);
-        target.flash = 0.16;
-        target.sinceDamage = 0;
-
-        if (target.shieldHits > 0) {
-          target.shieldHits -= 1;
-          this.broadcast('hit', {
-            x: target.x,
-            y: target.y,
-            damage: 0,
-            targetId: target.id,
-            attackerId: player.id,
-            color: '#38bdf8',
-          } as HitEvent);
-          return;
-        }
-
-        const mult = player.dmgTimer > 0 ? 1.65 : 1.0;
-        const damage = Math.round(bb.damage * mult);
-        target.hp = Math.max(0, target.hp - damage);
-        this.broadcast('hit', {
-          x: target.x,
-          y: target.y,
-          damage,
-          targetId: target.id,
-          attackerId: player.id,
-          color: bb.edgeColor,
-        } as HitEvent);
-
-        if (target.hp <= 0) {
-          player.kills++;
-          this.eliminate(target);
-          this.broadcast('kill', {
-            killerId: player.id,
-            victimId: target.id,
-            killerName: player.name,
-            victimName: target.name,
-            goldAwarded: 35,
-          } as KillEvent);
-        }
-      });
+      this.checkBladeHits(player);
     } else if (bb.state === 'return') {
-      bb.spin += 18 * dt;
+      if (bb.kind === 'boomerang') bb.spin += 26 * dt;
+      else if (bb.kind !== 'chain') bb.spin += 18 * dt;
       const slotX = player.x + bb.orbitRadius * Math.cos(bb.frozenAngle);
       const slotY = player.y + bb.orbitRadius * Math.sin(bb.frozenAngle);
       const dx = slotX - bb.x;
       const dy = slotY - bb.y;
       const dist = Math.hypot(dx, dy);
-      const returnStep = speed * 1.18 * dt;
+      const returnStep = speed * (bb.kind === 'chain' ? CHAIN_REEL_MULT : 1.18) * dt;
 
       if (dist <= returnStep + 10) {
         bb.x = slotX;
@@ -728,7 +715,85 @@ export class ArenaEngine {
       } else {
         bb.x += (dx / dist) * returnStep;
         bb.y += (dy / dist) * returnStep;
+        // The chain blade keeps its tip pointing away from the thrower
+        if (bb.kind === 'chain') bb.spin = Math.atan2(-dy, -dx);
+        // A boomerang can cut someone again on its way back
+        if (bb.kind === 'boomerang') this.checkBladeHits(player);
       }
+    }
+  }
+
+  private startReturn(player: EnginePlayer) {
+    const bb = player.blade;
+    bb.state = 'return';
+    // Boomerang gets a fresh hit list for the way back
+    if (bb.kind === 'boomerang') bb.hitTargets.clear();
+  }
+
+  private checkBladeHits(player: EnginePlayer) {
+    const bb = player.blade;
+    for (const target of this.players.values()) {
+      if (target.id === player.id || !target.alive || target.hp <= 0 || bb.hitTargets.has(target.id)) continue;
+      if (bb.state === 'orbit') return;
+
+      const dx = bb.x - target.x;
+      const dy = bb.y - target.y;
+      const hitR = target.radius + 18;
+      if (dx * dx + dy * dy > hitR * hitR) continue;
+
+      bb.hitTargets.add(target.id);
+      target.flash = 0.16;
+      target.sinceDamage = 0;
+
+      if (bb.kind === 'chain') {
+        // Hooked: yank the target towards the thrower and reel the chain in
+        const px = player.x - target.x;
+        const py = player.y - target.y;
+        const pd = Math.hypot(px, py) || 1;
+        target.pullVx = (px / pd) * CHAIN_PULL_SPEED;
+        target.pullVy = (py / pd) * CHAIN_PULL_SPEED;
+        if (bb.state === 'out') bb.state = 'return';
+      }
+
+      if (target.shieldHits > 0) {
+        target.shieldHits -= 1;
+        this.broadcast('hit', {
+          x: target.x,
+          y: target.y,
+          damage: 0,
+          targetId: target.id,
+          attackerId: player.id,
+          color: '#38bdf8',
+        } as HitEvent);
+        if (bb.kind === 'chain') return;
+        continue;
+      }
+
+      const mult = player.dmgTimer > 0 ? 1.65 : 1.0;
+      const damage = Math.round(bb.damage * mult);
+      target.hp = Math.max(0, target.hp - damage);
+      this.broadcast('hit', {
+        x: target.x,
+        y: target.y,
+        damage,
+        targetId: target.id,
+        attackerId: player.id,
+        color: bb.edgeColor,
+      } as HitEvent);
+
+      if (target.hp <= 0) {
+        player.kills++;
+        this.eliminate(target);
+        this.broadcast('kill', {
+          killerId: player.id,
+          victimId: target.id,
+          killerName: player.name,
+          victimName: target.name,
+          goldAwarded: 35,
+        } as KillEvent);
+      }
+      // A chain blade hooks only one target per throw
+      if (bb.kind === 'chain') return;
     }
   }
 

@@ -11,6 +11,7 @@ import '../models/blade_catalog.dart';
 import '../models/game_models.dart';
 import '../models/map_config.dart';
 import '../network/network_service.dart';
+import '../services/sfx_service.dart';
 import '../services/storage_service.dart';
 import 'art.dart';
 import 'sim.dart';
@@ -73,6 +74,9 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
   final ValueNotifier<String> buffsNotifier = ValueNotifier('');
   final ValueNotifier<int> matchTimeNotifier = ValueNotifier(0);
   final ValueNotifier<bool> bladeInOrbitNotifier = ValueNotifier(true);
+
+  /// Our blade's state last frame — detects the catch for its sound.
+  BladeCombatState _lastMyBladeState = BladeCombatState.orbit;
   final ValueNotifier<List<LeaderboardEntry>> leaderboardNotifier = ValueNotifier([]);
   final ValueNotifier<List<KillFeedEntry>> killFeedNotifier = ValueNotifier([]);
   final ValueNotifier<String> connectionNotifier = ValueNotifier('');
@@ -148,6 +152,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
 
     _art = GameArt();
     _ensureMapArt();
+    SfxService.init();
   }
 
   @override
@@ -203,6 +208,8 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       ArenaSim.throwBlade(me, angle);
     }
     network.sendThrow(angle);
+    SfxService.playThrow(getBladeSpecById(me.bladeId).kind);
+    _lastMyBladeState = BladeCombatState.out;
     bladeInOrbitNotifier.value = false;
     HapticFeedback.selectionClick();
   }
@@ -529,6 +536,24 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     final ty = target?.renderY ?? y;
     target?.flashTimer = 0.16;
 
+    // Only our own blade is heard
+    if (mine) SfxService.playHit();
+
+    final attacker = players[attackerId];
+    final chainHook = attacker != null && getBladeSpecById(attacker.bladeId).kind == BladeKind.chain;
+    if (chainHook) {
+      if (target != null) _addShockwave(tx, ty, const Color(0xFFC084FC), 34, 0.18);
+      if (!network.isOfflinePractice) {
+        // Our blade is predicted locally: reel the chain in when it hooks
+        final me = localPlayer;
+        if (mine && me != null && me.bladeState == BladeCombatState.out) {
+          me.bladeState = BladeCombatState.returning;
+        }
+        // ...and feel the yank right away when we are the one hooked
+        if (onMe && me != null) ArenaSim.applyChainPull(me, attacker.x, attacker.y);
+      }
+    }
+
     if (damage == 0) {
       _spawnBurst(tx, ty, const Color(0xFF38BDF8), 12);
       _addShockwave(tx, ty, const Color(0xFF7DD3FC), 46);
@@ -728,6 +753,16 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       }
     }
 
+    // Catch sound when our blade lands back in its orbit slot
+    final myBlade = localPlayer;
+    if (myBlade != null) {
+      final st = myBlade.bladeState;
+      if (st == BladeCombatState.orbit && _lastMyBladeState == BladeCombatState.returning && myBlade.alive) {
+        SfxService.playCatch(getBladeSpecById(myBlade.bladeId).kind);
+      }
+      _lastMyBladeState = st;
+    }
+
     // 3. Per-entity visual state
     for (final p in players.values) {
       final hpDiff = p.displayHp - p.hp;
@@ -883,7 +918,18 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     p.renderY = y;
     p.renderBladeX = bx;
     p.renderBladeY = by;
-    p.renderBladeSpin = p.bladeState == BladeCombatState.orbit ? spin : p.renderBladeSpin + 18 * dt;
+    if (p.bladeState == BladeCombatState.orbit) {
+      p.renderBladeSpin = spin;
+    } else {
+      switch (getBladeSpecById(p.bladeId).kind) {
+        case BladeKind.chain:
+          p.renderBladeSpin = spin; // points along its flight
+        case BladeKind.boomerang:
+          p.renderBladeSpin += 26 * dt;
+        case BladeKind.straight:
+          p.renderBladeSpin += 18 * dt;
+      }
+    }
     _smoothFacing(p, facing, dt);
 
     final speed = hypot(x - prevX, y - prevY) / math.max(dt, 0.001);
@@ -1238,7 +1284,11 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       if (!visible && p.trail.isEmpty) continue;
       final spec = getBladeSpecById(p.bladeId);
 
-      _drawTrail(canvas, p, spec);
+      if (spec.kind == BladeKind.chain && p.bladeState != BladeCombatState.orbit) {
+        _drawChain(canvas, p);
+      } else {
+        _drawTrail(canvas, p, spec);
+      }
       if (!visible) continue;
 
       if (p.bladeState == BladeCombatState.orbit) {
@@ -1266,6 +1316,65 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       canvas.rotate(p.renderBladeSpin);
       _spritePaint.color = const Color(0xFFFFFFFF);
       art.blade(spec).draw(canvas, 0, 0, _spritePaint, 0.95);
+      canvas.restore();
+    }
+  }
+
+  /// Chain links from the thrower's hand to the kunai's ring. Taut on the
+  /// way out, sagging a little while it is reeled back in.
+  void _drawChain(Canvas canvas, PlayerStateModel p) {
+    const ringBack = 18.0; // ring offset behind the blade centre (sprite units * scale)
+    final ex = p.renderBladeX - math.cos(p.renderBladeSpin) * ringBack;
+    final ey = p.renderBladeY - math.sin(p.renderBladeSpin) * ringBack;
+    var dx = ex - p.renderX;
+    var dy = ey - p.renderY;
+    final full = hypot(dx, dy);
+    if (full < 4) return;
+    dx /= full;
+    dy /= full;
+    // Start at the edge of the body
+    final sx = p.renderX + dx * p.radius * 0.8;
+    final sy = p.renderY + dy * p.radius * 0.8;
+    final len = full - p.radius * 0.8;
+    if (len < 6) return;
+
+    final sag = p.bladeState == BladeCombatState.returning ? math.min(14.0, len * 0.08) : 0.0;
+    final wiggle = p.bladeState == BladeCombatState.returning ? math.sin(globalTime * 30) * 2.0 : 0.0;
+    final angle = math.atan2(dy, dx);
+    const linkLen = 9.0;
+    final count = (len / linkLen).ceil();
+
+    // Soft shadow under the links
+    _stroke
+      ..color = const Color(0x55111827)
+      ..strokeWidth = 4.2;
+    canvas.drawLine(Offset(sx + 2, sy + 3), Offset(ex + 2, ey + 3), _stroke);
+
+    for (int i = 0; i < count; i++) {
+      final t = (i + 0.5) / count;
+      final off = (sag + wiggle) * math.sin(math.pi * t);
+      final cx = sx + dx * len * t - dy * off;
+      final cy = sy + dy * len * t + dx * off;
+      canvas.save();
+      canvas.translate(cx, cy);
+      canvas.rotate(angle);
+      if (i.isEven) {
+        final r = Rect.fromCenter(center: Offset.zero, width: 10, height: 6.4);
+        _stroke
+          ..color = const Color(0xFF1F2937)
+          ..strokeWidth = 3.4;
+        canvas.drawOval(r, _stroke);
+        _stroke
+          ..color = const Color(0xFFCBD5E1)
+          ..strokeWidth = 1.8;
+        canvas.drawOval(r, _stroke);
+      } else {
+        // Link seen edge-on
+        _fill.color = const Color(0xFF1F2937);
+        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: 11, height: 3.6), const Radius.circular(1.8)), _fill);
+        _fill.color = const Color(0xFF94A3B8);
+        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: 9, height: 1.6), const Radius.circular(0.8)), _fill);
+      }
       canvas.restore();
     }
   }

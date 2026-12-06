@@ -14,6 +14,10 @@ class StorageService {
   /// from). Set with `--dart-define=SERVER_URL=wss://your-domain`.
   static const String defaultServerUrl = String.fromEnvironment('SERVER_URL');
 
+  /// Gold a fresh install starts with. Test builds can raise it with
+  /// `--dart-define=START_GOLD=2000`.
+  static const int _startGold = int.fromEnvironment('START_GOLD', defaultValue: 200);
+
   static late SharedPreferences _prefs;
 
   static Future<void> init() async {
@@ -29,7 +33,7 @@ class StorageService {
   }
 
   static int getGold() {
-    return _prefs.getInt(_keyGold) ?? 200; // Starting bonus
+    return _prefs.getInt(_keyGold) ?? _startGold; // Starting bonus
   }
 
   static Future<void> addGold(int amount) async {

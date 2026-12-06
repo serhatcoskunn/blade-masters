@@ -189,6 +189,20 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> {
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
+                            if (blade.ability != null) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                '★ ${blade.ability}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'Nunito',
+                                  color: blade.edgeColor,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                         GestureDetector(

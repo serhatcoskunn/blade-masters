@@ -1,8 +1,31 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+
+/// How a thrown blade travels (mirrors server/src/shared/BladeCatalog.ts).
+/// - straight:  flies straight, then comes back to its orbit slot
+/// - boomerang: curves along an arc and can hit again on the way back
+/// - chain:     fast, short throw on a chain that yanks a hit target closer
+enum BladeKind { straight, boomerang, chain }
+
+/// Boomerang: total heading change over the outward flight (radians).
+const double kBoomerangTurn = math.pi * 0.6;
+
+/// Chain: speed the hit target is yanked towards the thrower (units/s).
+const double kChainPullSpeed = 520;
+
+/// Chain: how fast the chain reels back in, relative to its throw speed.
+const double kChainReelMult = 1.7;
+
+/// Decay rate of a chain yank (per second).
+const double kPullDecay = 8;
 
 class BladeSpec {
   final String id;
+  final BladeKind kind;
   final String name;
+  /// Short line describing the blade's special move (shop card).
+  final String? ability;
   final int price;
   final Color bladeColor;
   final Color edgeColor;
@@ -16,7 +39,9 @@ class BladeSpec {
 
   BladeSpec({
     required this.id,
+    this.kind = BladeKind.straight,
     required this.name,
+    this.ability,
     required this.price,
     required this.bladeColor,
     required this.edgeColor,
@@ -49,7 +74,9 @@ class BladeSpec {
   }) {
     return BladeSpec(
       id: id,
+      kind: kind,
       name: name,
+      ability: ability,
       price: price,
       bladeColor: bladeColor,
       edgeColor: edgeColor,
@@ -119,6 +146,38 @@ final List<BladeSpec> kBladeCatalog = [
     trailColor: const Color(0x8DFACC15),
     orbitSpeed: 3.4,
     throwSpeed: 680,
+    orbitRadius: 48,
+  ),
+  BladeSpec(
+    id: 'boomerang',
+    kind: BladeKind.boomerang,
+    name: 'Kavisli Bumerang',
+    ability: 'Kavis çizer, dönüşte tekrar keser',
+    price: 340,
+    damage: 34,
+    range: 330,
+    speedMult: 1.0,
+    bladeColor: const Color(0xFFFED7AA),
+    edgeColor: const Color(0xFFF97316),
+    trailColor: const Color(0x80F97316),
+    orbitSpeed: 3.4,
+    throwSpeed: 620,
+    orbitRadius: 48,
+  ),
+  BladeSpec(
+    id: 'chain',
+    kind: BladeKind.chain,
+    name: 'Zincirli Kama',
+    ability: 'Hızlı fırlar, vurduğunu kendine çeker',
+    price: 420,
+    damage: 46,
+    range: 260,
+    speedMult: 1.0,
+    bladeColor: const Color(0xFFE9D5FF),
+    edgeColor: const Color(0xFFA855F7),
+    trailColor: const Color(0x80A855F7),
+    orbitSpeed: 3.4,
+    throwSpeed: 900,
     orbitRadius: 48,
   ),
 ];

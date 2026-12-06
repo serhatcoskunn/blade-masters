@@ -22,8 +22,8 @@ const int kMaxTrailPoints = 14;
 const double kTrailLife = 0.2;
 
 /// How far behind the server timeline remote entities are drawn (ms). Gives
-/// the interpolator two to three snapshots to blend between at 30 Hz.
-const double kInterpDelayMs = 100;
+/// the interpolator two snapshots or more to blend between at 20 Hz.
+const double kInterpDelayMs = 120;
 
 /// Visible arena area every player gets, in world units (≈ 1150 × 560).
 const double kViewWorldW = 1150;
@@ -707,10 +707,12 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     }
 
     _resendTimer += dt;
-    if ((mx - _lastSentMx).abs() > 0.02 ||
-        (my - _lastSentMy).abs() > 0.02 ||
-        (mx == 0 && my == 0 && (_lastSentMx != 0 || _lastSentMy != 0)) ||
-        (_resendTimer > 0.5 && (mx != 0 || my != 0))) {
+    // The server simulates at 30 Hz, so steering changes go out at most that
+    // often (a 120 Hz screen would otherwise send 120 a second). Stopping is
+    // sent right away.
+    final stopped = mx == 0 && my == 0 && (_lastSentMx != 0 || _lastSentMy != 0);
+    final steered = ((mx - _lastSentMx).abs() > 0.02 || (my - _lastSentMy).abs() > 0.02) && _resendTimer >= 1 / 30;
+    if (stopped || steered || (_resendTimer > 0.5 && (mx != 0 || my != 0))) {
       _lastSentMx = mx;
       _lastSentMy = my;
       _resendTimer = 0;

@@ -7,6 +7,7 @@ import {
   flightSpinFor,
 } from '../shared/BladeCatalog';
 import { BOT_CONFIG, randomIn } from '../shared/BotConfig';
+import { metrics } from '../metrics';
 import {
   getMapConfig,
   MapConfig,
@@ -58,7 +59,23 @@ export interface ClientConnection {
   send: (type: string, data: any) => void;
   sendRaw?: (payload: string) => void;
   isOpen: () => boolean;
+  /**
+   * Protocol version the client asked for. 2+ gets compact 'sync' snapshots
+   * ('s', arrays instead of objects) at SNAPSHOT_HZ; older clients keep the
+   * original object snapshots every tick.
+   */
+  protocol?: number;
 }
+
+/** How often compact (v2) snapshots go out; the simulation runs at TICK_HZ. */
+export const TICK_HZ = 30;
+export const SNAPSHOT_HZ = 20;
+
+/** Set ALLOW_TUNE=1 to let clients retune their blade (local testing only). */
+const ALLOW_TUNE = process.env.ALLOW_TUNE === '1';
+
+const BLADE_STATE_CODE: Record<string, number> = { orbit: 0, out: 1, return: 2 };
+const POWER_CODE: Record<string, number> = { DAMAGE: 0, HEAL: 1, SHIELD: 2 };
 
 export class EnginePlayer {
   id: string = '';
@@ -251,7 +268,8 @@ export class ArenaEngine {
       if (typeof data?.bladeId === 'string') this.applyBlade(player, data.bladeId);
       this.broadcastLobby();
     } else if (type === 'tune') {
-      if (data) {
+      // Clients could otherwise give themselves any range or speed
+      if (ALLOW_TUNE && data) {
         if (data.orbitSpeed) player.blade.orbitSpeed = Number(data.orbitSpeed) || player.blade.orbitSpeed;
         if (data.throwSpeed) player.blade.throwSpeed = Number(data.throwSpeed) || player.blade.throwSpeed;
         if (data.range) player.blade.range = Number(data.range) || player.blade.range;
@@ -398,7 +416,8 @@ export class ArenaEngine {
       const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
       last = now;
       this.tick(dt);
-    }, 1000 / 30);
+      metrics.tick(performance.now() - now);
+    }, 1000 / TICK_HZ);
   }
 
   public stopSimulation() {
@@ -823,8 +842,85 @@ export class ArenaEngine {
     }
   }
 
+  private snapshotClock = 0;
+
   private broadcastStateSnapshot() {
     if (this.clients.size === 0) return;
+    let legacy = false;
+    let compact = false;
+    this.clients.forEach((c) => {
+      if ((c.protocol ?? 1) >= 2) compact = true;
+      else legacy = true;
+    });
+
+    // Compact snapshots go out at SNAPSHOT_HZ, legacy ones every tick
+    this.snapshotClock += SNAPSHOT_HZ / TICK_HZ;
+    const compactDue = compact && this.snapshotClock >= 1;
+    if (compactDue) this.snapshotClock -= 1;
+    if (this.snapshotClock > 1) this.snapshotClock = 1;
+    if (!legacy && !compactDue) return;
+
+    const legacyPayload = legacy ? JSON.stringify({ type: 'sync', data: this.legacySnapshot() }) : '';
+    const compactPayload = compactDue ? JSON.stringify({ type: 's', data: this.compactSnapshot() }) : '';
+    this.clients.forEach((c) => {
+      if (!c.isOpen()) return;
+      const v2 = (c.protocol ?? 1) >= 2;
+      if (v2 && !compactDue) return;
+      const payload = v2 ? compactPayload : legacyPayload;
+      if (c.sendRaw) c.sendRaw(payload);
+      else c.send(v2 ? 's' : 'sync', JSON.parse(payload).data);
+    });
+  }
+
+  /**
+   * v2 snapshot: [t, matchTime, phase, countdown, players, powerUps]
+   * player:  [id, name, x, y, facing, hp, maxHp, kills, bladeId, bladeState,
+   *           bladeAngle, bladeSpin, bladeX, bladeY, frozenAngle, dmgTimer,
+   *           shieldTimer, shieldHits, flags, radius, orbitRadius, speed]
+   *          bladeState: 0 orbit, 1 out, 2 return
+   *          flags: 1 alive, 2 inBush, 4 isHidden
+   * powerUp: [id, x, y, type]  type: 0 DAMAGE, 1 HEAL, 2 SHIELD
+   * Keep in sync with client/lib/network/compact_snapshot.dart.
+   */
+  private compactSnapshot(): unknown[] {
+    const r0 = (v: number) => Math.round(v);
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    const players: unknown[] = [];
+    this.players.forEach((p) => {
+      players.push([
+        p.id,
+        p.name,
+        r1(p.x),
+        r1(p.y),
+        r2(p.facing),
+        r1(p.hp),
+        p.maxHp,
+        p.kills,
+        p.bladeId,
+        BLADE_STATE_CODE[p.blade.state] ?? 0,
+        r2(p.blade.angle),
+        r2(p.blade.spin),
+        r0(p.blade.x),
+        r0(p.blade.y),
+        r2(p.blade.frozenAngle),
+        r1(p.dmgTimer),
+        r1(p.shieldTimer),
+        p.shieldHits,
+        (p.alive ? 1 : 0) | (p.inBush ? 2 : 0) | (p.isHidden ? 4 : 0),
+        p.radius,
+        p.blade.orbitRadius,
+        p.speed,
+      ]);
+    });
+    const powerUps: unknown[] = [];
+    this.powerUps.forEach((pow) => {
+      if (pow.active) powerUps.push([pow.id, r0(pow.x), r0(pow.y), POWER_CODE[pow.type] ?? 0]);
+    });
+    return [Date.now(), Math.ceil(this.matchTime), this.phase, Math.ceil(this.countdown), players, powerUps];
+  }
+
+  private legacySnapshot() {
     const r1 = (v: number) => Math.round(v * 10) / 10;
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
     const playersList: PlayerNetData[] = [];
@@ -874,7 +970,6 @@ export class ArenaEngine {
       phase: this.phase,
       countdown: Math.ceil(this.countdown),
     };
-
-    this.broadcast('sync', snapshot);
+    return snapshot;
   }
 }

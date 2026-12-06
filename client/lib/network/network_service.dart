@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../game/sim.dart';
+import 'compact_snapshot.dart';
 import '../models/blade_catalog.dart';
 import '../models/bot_config.dart';
 import '../models/game_models.dart';
@@ -140,7 +141,7 @@ class NetworkService {
     }
 
     try {
-      final uri = Uri.parse('$wsUrl/arena?map=${Uri.encodeQueryComponent(mapId)}');
+      final uri = Uri.parse('$wsUrl/arena?map=${Uri.encodeQueryComponent(mapId)}&v=$kProtocolVersion');
       final channel = WebSocketChannel.connect(uri);
       _channel = channel;
       // Connection failures are handled by the stream's onError below
@@ -204,8 +205,13 @@ class NetworkService {
       final decoded = jsonDecode(rawMessage.toString());
       if (decoded is! Map<String, dynamic>) return;
 
-      final type = decoded['type']?.toString();
-      final data = decoded['data'];
+      var type = decoded['type']?.toString();
+      var data = decoded['data'];
+      if (type == 's') {
+        // Compact v2 snapshot: expand it and handle it like 'sync'
+        data = expandCompactSnapshot(data);
+        type = 'sync';
+      }
       if (data is! Map<String, dynamic>) return;
 
       switch (type) {

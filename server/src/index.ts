@@ -8,6 +8,7 @@ import { ArenaRoom } from './rooms/ArenaRoom';
 import { ArenaEngine, ClientConnection } from './rooms/ArenaEngine';
 import { MAPS } from './shared/MapConfigs';
 import { BLADE_CATALOG } from './shared/BladeCatalog';
+import { metrics } from './metrics';
 
 const port = Number(process.env.PORT || 2567);
 const app = express();
@@ -28,6 +29,38 @@ app.get('/', (_req, res) => {
 
 app.get('/health', (_req, res) => {
   res.status(200).send('OK');
+});
+
+// Load numbers for capacity planning. Set METRICS_TOKEN to require ?token=.
+const startedAt = Date.now();
+app.get('/metrics', (req, res) => {
+  const token = process.env.METRICS_TOKEN;
+  if (token && req.query.token !== token) {
+    res.status(401).json({ error: 'unauthorized' });
+    return;
+  }
+  let humans = 0;
+  let bots = 0;
+  const roomsByPhase: Record<string, number> = {};
+  for (const room of rooms) {
+    roomsByPhase[room.phase] = (roomsByPhase[room.phase] || 0) + 1;
+    room.players.forEach((p) => {
+      if (p.isBot) bots++;
+    });
+    humans += room.clients.size;
+  }
+  const mem = process.memoryUsage();
+  res.json({
+    uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+    connections: wss.clients.size,
+    humans,
+    bots,
+    rooms: rooms.size,
+    roomsByPhase,
+    memoryMB: { rss: Math.round(mem.rss / 1048576), heapUsed: Math.round(mem.heapUsed / 1048576) },
+    // Rates over the last 10 seconds
+    ...metrics.window,
+  });
 });
 
 app.get('/api/maps', (_req, res) => {
@@ -62,8 +95,11 @@ const wss = new WebSocketServer({ noServer: true });
 
 wss.on('connection', (ws: WebSocket, request: http.IncomingMessage) => {
   let mapId = 'temple';
+  let protocol = 1;
   try {
-    mapId = new URL(request.url || '/', 'http://x').searchParams.get('map') || 'temple';
+    const params = new URL(request.url || '/', 'http://x').searchParams;
+    mapId = params.get('map') || 'temple';
+    protocol = Number(params.get('v')) || 1;
   } catch (_) {}
   const engine = engineFor(mapId);
   ws.on('error', () => {});
@@ -73,22 +109,28 @@ wss.on('connection', (ws: WebSocket, request: http.IncomingMessage) => {
     sessionId,
     send: (type: string, data: any) => {
       if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type, data }));
+        const payload = JSON.stringify({ type, data });
+        metrics.sent(payload.length);
+        ws.send(payload);
       }
     },
     sendRaw: (payload: string) => {
       if (ws.readyState === WebSocket.OPEN) {
+        metrics.sent(payload.length);
         ws.send(payload);
       }
     },
     isOpen: () => ws.readyState === WebSocket.OPEN,
+    protocol,
   };
 
   engine.registerClient(clientConn);
 
   ws.on('message', (raw) => {
+    const text = raw.toString();
+    metrics.received(text.length);
     try {
-      const parsed = JSON.parse(raw.toString());
+      const parsed = JSON.parse(text);
       if (parsed?.type) {
         engine.handleMessage(sessionId, parsed.type, parsed.data);
       }

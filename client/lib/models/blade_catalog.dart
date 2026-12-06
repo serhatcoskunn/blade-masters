@@ -1,15 +1,11 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 /// How a thrown blade travels (mirrors server/src/shared/BladeCatalog.ts).
 /// - straight:  flies straight, then comes back to its orbit slot
-/// - boomerang: curves along an arc and can hit again on the way back
+/// - boomerang: flies straight like the others but can hit again on the way back
 /// - chain:     short throw on a chain that yanks a hit target closer
-enum BladeKind { straight, boomerang, chain }
-
-/// Boomerang: total heading change over the outward flight (radians).
-const double kBoomerangTurn = math.pi * 0.6;
+/// - shuriken:  ninja star, flies straight and whirls very fast
+enum BladeKind { straight, boomerang, chain, shuriken }
 
 /// Chain: speed the hit target is yanked towards the thrower (units/s).
 const double kChainPullSpeed = 520;
@@ -22,11 +18,14 @@ const double kThrowOutTime = 0.36;
 /// Return speed relative to the throw speed.
 const double kReturnMult = 1.18;
 
-/// A boomerang comes back along the chord of its arc, which is shorter than
-/// the arc itself, so it returns a bit slower to land at the same time.
-final double kBoomerangReturnMult = kReturnMult * math.sin(kBoomerangTurn / 2) / (kBoomerangTurn / 2);
-
-double returnMultFor(BladeKind kind) => kind == BladeKind.boomerang ? kBoomerangReturnMult : kReturnMult;
+/// Spin rate (rad/s) of a thrown blade, by kind. A chain blade does not
+/// spin: it points along its flight.
+double flightSpinFor(BladeKind kind) => switch (kind) {
+      BladeKind.boomerang => 26.0,
+      BladeKind.shuriken => 34.0,
+      BladeKind.chain => 0.0,
+      BladeKind.straight => 18.0,
+    };
 
 /// Decay rate of a chain yank (per second).
 const double kPullDecay = 8;
@@ -160,10 +159,26 @@ final List<BladeSpec> kBladeCatalog = [
     orbitRadius: 48,
   ),
   BladeSpec(
+    id: 'shuriken',
+    kind: BladeKind.shuriken,
+    name: 'Ninja Yıldızı',
+    ability: 'En uzun menzil, durmadan döner',
+    price: 300,
+    damage: 40,
+    range: 380,
+    speedMult: 1.0,
+    bladeColor: const Color(0xFFCBD5E1),
+    edgeColor: const Color(0xFF14B8A6),
+    trailColor: const Color(0x8014B8A6),
+    orbitSpeed: 3.4,
+    throwSpeed: 922,
+    orbitRadius: 48,
+  ),
+  BladeSpec(
     id: 'boomerang',
     kind: BladeKind.boomerang,
     name: 'Kavisli Bumerang',
-    ability: 'Kavis çizer, dönüşte tekrar keser',
+    ability: 'Dönüş yolunda da keser',
     price: 340,
     damage: 34,
     range: 330,

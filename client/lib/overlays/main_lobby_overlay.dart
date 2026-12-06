@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -92,6 +93,17 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> with SingleTickerPr
     return Stack(
       fit: StackFit.expand,
       children: [
+        // The chosen arena fills the background and cross-fades on change
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 550),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
+          child: RepaintBoundary(
+            key: ValueKey(mapId),
+            child: CustomPaint(painter: _MapBackdropPainter(_anim, GameArt.mapPreview(getMapConfigById(mapId)))),
+          ),
+        ),
         RepaintBoundary(child: CustomPaint(painter: _LobbyBackgroundPainter(_anim))),
         SafeArea(
           child: Center(
@@ -342,49 +354,71 @@ class _MapTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (List<Color> colors, IconData icon) = switch (map.id) {
-      'maze' => (const [Color(0xFFA7B4C4), Color(0xFF5A6779)], Icons.grid_view_rounded),
-      'forest' => (const [Color(0xFF86D96A), Color(0xFF2F7D32)], Icons.park_rounded),
-      _ => (const [Color(0xFFF3D69C), Color(0xFFC08A45)], Icons.account_balance_rounded),
-    };
     return GestureDetector(
       onTap: onTap,
-      child: AnimatedContainer(
+      child: AnimatedScale(
         duration: const Duration(milliseconds: 150),
-        height: 66,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: selected ? const Color(0xFFFACC15) : _kOutline, width: selected ? 4 : 2.5),
-          boxShadow: [
-            const BoxShadow(color: _kOutline, offset: Offset(0, 3)),
-            if (selected) const BoxShadow(color: Color(0x88FACC15), blurRadius: 14),
-          ],
-        ),
-        child: Stack(
-          children: [
-            Center(child: Icon(icon, size: 34, color: const Color(0x55FFFFFF))),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 5,
-              child: Text(
-                map.name.split(' ').first.toUpperCase(),
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontFamily: 'LilitaOne', fontSize: 14, color: Colors.white, shadows: kBrawlShadows),
-              ),
-            ),
-            if (selected)
-              Positioned(
-                top: 4,
-                right: 4,
-                child: Container(
-                  decoration: const BoxDecoration(color: Color(0xFFFACC15), shape: BoxShape.circle),
-                  padding: const EdgeInsets.all(1),
-                  child: const Icon(Icons.check_rounded, size: 15, color: _kOutline),
+        scale: selected ? 1.0 : 0.94,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          height: 70,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: selected ? const Color(0xFFFACC15) : _kOutline, width: selected ? 4 : 2.5),
+            boxShadow: [
+              const BoxShadow(color: _kOutline, offset: Offset(0, 3)),
+              if (selected) const BoxShadow(color: Color(0x88FACC15), blurRadius: 14),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(selected ? 10 : 11.5),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                RawImage(
+                  image: GameArt.mapPreview(map, width: 320),
+                  fit: BoxFit.cover,
+                  filterQuality: FilterQuality.medium,
+                  color: selected ? null : const Color(0x66000000),
+                  colorBlendMode: BlendMode.darken,
                 ),
-              ),
-          ],
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x00000000), Color(0xAA000000)],
+                      stops: [0.4, 1.0],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 4,
+                  child: Text(
+                    map.name.split(' ').first.toUpperCase(),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontFamily: 'LilitaOne', fontSize: 14, color: Colors.white, shadows: kBrawlShadows),
+                  ),
+                ),
+                if (selected)
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFACC15),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: _kOutline, width: 1.5),
+                      ),
+                      padding: const EdgeInsets.all(1),
+                      child: const Icon(Icons.check_rounded, size: 14, color: _kOutline),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -508,13 +542,15 @@ class _LobbyBackgroundPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
+    // Dark tint over the arena backdrop: lighter in the middle so the map
+    // reads, darker at the edges and under the panels
     canvas.drawRect(
       rect,
       Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF1B1F4B), Color(0xFF0F1430), Color(0xFF0A2236)],
+        ..shader = const RadialGradient(
+          center: Alignment(-0.2, -0.1),
+          radius: 1.1,
+          colors: [Color(0x660F1430), Color(0xCC0A0F26)],
         ).createShader(rect),
     );
 
@@ -529,13 +565,12 @@ class _LobbyBackgroundPainter extends CustomPainter {
       );
     }
 
-    blob(0.25 + math.sin(t) * 0.05, 0.45 + math.cos(t) * 0.05, 0.75, const Color(0x553B82F6));
-    blob(0.8 + math.cos(t) * 0.04, 0.25 + math.sin(t * 2) * 0.04, 0.6, const Color(0x44A855F7));
-    blob(0.7, 0.95, 0.55, const Color(0x3314B8A6));
+    blob(0.25 + math.sin(t) * 0.05, 0.45 + math.cos(t) * 0.05, 0.75, const Color(0x333B82F6));
+    blob(0.8 + math.cos(t) * 0.04, 0.25 + math.sin(t * 2) * 0.04, 0.6, const Color(0x2AA855F7));
 
     // Diagonal speed stripes
     final stripe = Paint()
-      ..color = const Color(0x0DFFFFFF)
+      ..color = const Color(0x08FFFFFF)
       ..strokeWidth = 26;
     final off = anim.value * 160;
     for (double x = -size.height; x < size.width + size.height; x += 80) {
@@ -553,6 +588,34 @@ class _LobbyBackgroundPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _LobbyBackgroundPainter oldDelegate) => false;
+}
+
+/// The selected arena drawn to cover the screen, drifting slowly.
+class _MapBackdropPainter extends CustomPainter {
+  final Animation<double> anim;
+  final ui.Image image;
+  _MapBackdropPainter(this.anim, this.image) : super(repaint: anim);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final iw = image.width.toDouble();
+    final ih = image.height.toDouble();
+    // Cover the screen with some slack for the drift
+    final scale = math.max(size.width / iw, size.height / ih) * 1.18;
+    final t = anim.value * math.pi * 2;
+    final slackX = iw * scale - size.width;
+    final slackY = ih * scale - size.height;
+    final dx = -slackX / 2 + math.sin(t) * slackX * 0.45;
+    final dy = -slackY / 2 + math.cos(t) * slackY * 0.45;
+    canvas.save();
+    canvas.translate(dx, dy);
+    canvas.scale(scale);
+    canvas.drawImage(image, Offset.zero, Paint()..filterQuality = FilterQuality.medium);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _MapBackdropPainter oldDelegate) => oldDelegate.image != image;
 }
 
 /// The player's hero idling on a glowing pedestal with its blade orbiting.

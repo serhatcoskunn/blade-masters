@@ -10,6 +10,10 @@ class StorageService {
   static const String _keyServerUrl = 'orbitblade_server_url';
   static const String _keyBotCount = 'orbitblade_bot_count';
 
+  /// Production game server for native builds (no page origin to derive it
+  /// from). Set with `--dart-define=SERVER_URL=wss://your-domain`.
+  static const String defaultServerUrl = String.fromEnvironment('SERVER_URL');
+
   static late SharedPreferences _prefs;
 
   static Future<void> init() async {
@@ -83,6 +87,7 @@ class StorageService {
         return '$scheme://$host$port';
       }
     }
+    if (defaultServerUrl.isNotEmpty) return defaultServerUrl;
     return saved ?? 'ws://localhost:2567';
   }
 

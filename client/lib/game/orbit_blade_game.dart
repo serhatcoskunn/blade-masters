@@ -153,6 +153,17 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     _art = GameArt();
     _ensureMapArt();
     SfxService.init();
+    network.phase.addListener(_onPhaseChanged);
+    _onPhaseChanged();
+  }
+
+  /// Battle music plays only while the match is on.
+  void _onPhaseChanged() {
+    if (network.phase.value == MatchPhase.playing) {
+      MusicService.startMatch();
+    } else {
+      MusicService.stop();
+    }
   }
 
   @override
@@ -185,6 +196,8 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
 
   @override
   void onRemove() {
+    network.phase.removeListener(_onPhaseChanged);
+    MusicService.stop();
     for (final tp in _textCache.values) {
       tp.dispose();
     }

@@ -3,6 +3,8 @@ import {
   BLADE_CATALOG,
   BladeKind,
   CHAIN_PULL_SPEED,
+  SLAP_PUSH_SPEED,
+  isTethered,
   RETURN_MULT,
   flightSpinFor,
 } from '../shared/BladeCatalog';
@@ -720,7 +722,7 @@ export class ArenaEngine {
       bb.y = player.y + bb.orbitRadius * Math.sin(bb.angle);
     } else if (bb.state === 'out') {
       // Every blade flies straight; a chain blade points where it flies
-      if (bb.kind === 'chain') bb.spin = Math.atan2(bb.dirY, bb.dirX);
+      if (isTethered(bb.kind)) bb.spin = Math.atan2(bb.dirY, bb.dirX);
       else bb.spin += flightSpinFor(bb.kind) * dt;
 
       const step = speed * dt;
@@ -761,7 +763,7 @@ export class ArenaEngine {
         bb.x += (dx / dist) * returnStep;
         bb.y += (dy / dist) * returnStep;
         // The chain blade keeps its tip pointing away from the thrower
-        if (bb.kind === 'chain') bb.spin = Math.atan2(-dy, -dx);
+        if (isTethered(bb.kind)) bb.spin = Math.atan2(-dy, -dx);
         // A boomerang can cut someone again on its way back
         if (bb.kind === 'boomerang') this.checkBladeHits(player);
       }
@@ -790,13 +792,15 @@ export class ArenaEngine {
       target.flash = 0.16;
       target.sinceDamage = 0;
 
-      if (bb.kind === 'chain') {
-        // Hooked: yank the target towards the thrower and reel the chain in
+      if (isTethered(bb.kind)) {
+        // Chain: yank the target towards the thrower. Slap: knock it away.
+        // Either way the chain / arm then comes straight back.
         const px = player.x - target.x;
         const py = player.y - target.y;
         const pd = Math.hypot(px, py) || 1;
-        target.pullVx = (px / pd) * CHAIN_PULL_SPEED;
-        target.pullVy = (py / pd) * CHAIN_PULL_SPEED;
+        const impulse = bb.kind === 'slap' ? -SLAP_PUSH_SPEED : CHAIN_PULL_SPEED;
+        target.pullVx = (px / pd) * impulse;
+        target.pullVy = (py / pd) * impulse;
         if (bb.state === 'out') bb.state = 'return';
       }
 
@@ -810,7 +814,7 @@ export class ArenaEngine {
           attackerId: player.id,
           color: '#38bdf8',
         } as HitEvent);
-        if (bb.kind === 'chain') return;
+        if (isTethered(bb.kind)) return;
         continue;
       }
 
@@ -837,8 +841,8 @@ export class ArenaEngine {
           goldAwarded: 35,
         } as KillEvent);
       }
-      // A chain blade hooks only one target per throw
-      if (bb.kind === 'chain') return;
+      // A chain blade or a slap hits only one target per throw
+      if (isTethered(bb.kind)) return;
     }
   }
 

@@ -17,6 +17,7 @@ import 'overlays/throw_button.dart';
 import 'overlays/tuning_drawer_overlay.dart';
 import 'overlays/victory_overlay.dart';
 import 'overlays/virtual_joystick.dart';
+import 'services/sfx_service.dart';
 import 'services/storage_service.dart';
 import 'services/fullscreen.dart';
 
@@ -69,6 +70,7 @@ class _GameScreenState extends State<GameScreen> {
   bool _showShopModal = false;
   bool _showTuningDrawer = false;
   bool _showFight = false;
+  int? _lastBeep;
   Timer? _fightTimer;
   // Winner's moment alone in the arena before the results screen
   Timer? _victoryTimer;
@@ -87,6 +89,7 @@ class _GameScreenState extends State<GameScreen> {
     super.initState();
     _game = OrbitBladeGame(network: _network);
     _network.phase.addListener(_onPhase);
+    _network.countdown.addListener(_onCountdown);
   }
 
   void _disposeGameNotifiers(OrbitBladeGame? game) {
@@ -122,15 +125,36 @@ class _GameScreenState extends State<GameScreen> {
     _fightTimer?.cancel();
     _victoryTimer?.cancel();
     _network.phase.removeListener(_onPhase);
+    _network.countdown.removeListener(_onCountdown);
     _network.disconnect();
     _disposeGameNotifiers(_game);
     super.dispose();
   }
 
+  /// Plays a beat for each new number of the 3-2-1, once per number.
+  void _beepCountdown() {
+    if (_network.phase.value != MatchPhase.countdown) return;
+    final n = _network.countdown.value.clamp(1, 9);
+    if (n == _lastBeep) return;
+    _lastBeep = n;
+    SfxService.playCountdownTick();
+  }
+
+  void _onCountdown() {
+    if (!mounted || _inLobby) return;
+    _beepCountdown();
+  }
+
   void _onPhase() {
     if (!mounted || _inLobby) return;
     final ph = _network.phase.value;
-    if (ph == MatchPhase.playing) {
+    if (ph == MatchPhase.countdown) {
+      // The countdown notifier may already hold 3, so beep on entering too
+      _lastBeep = null;
+      _beepCountdown();
+    } else if (ph == MatchPhase.playing) {
+      if (_lastBeep != null) SfxService.playCountdownGo();
+      _lastBeep = null;
       _fightTimer?.cancel();
       _fightTimer = Timer(const Duration(milliseconds: 900), () {
         if (mounted) setState(() => _showFight = false);

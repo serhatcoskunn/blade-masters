@@ -584,7 +584,7 @@ class _PedestalPainter extends CustomPainter {
 
     // Gentle bob and turn
     final bob = math.sin(angle * 2) * r * 0.04;
-    final rot = blade.kind == BladeKind.chain ? -0.45 + math.sin(angle) * 0.15 : angle;
+    final rot = isTethered(blade.kind) ? -0.45 + math.sin(angle) * 0.15 : angle;
     paintBladeAt(canvas, blade, c.translate(0, bob), r * 1.35, rot);
   }
 

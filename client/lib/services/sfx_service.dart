@@ -54,6 +54,10 @@ class SfxService {
     'catch.wav',
     'catch_chain.wav',
     'hit.wav',
+    'countdown_tick.wav',
+    'throw_slap.wav',
+    'slap.wav',
+    'countdown_go.wav',
   ];
 
   static bool get _useNative => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -88,6 +92,8 @@ class SfxService {
         _play('throw_boomerang.wav', 0.75);
       case BladeKind.chain:
         _play('throw_chain.wav', 0.7);
+      case BladeKind.slap:
+        _play('throw_slap.wav', 0.75);
       case BladeKind.straight:
         _play('throw_straight.wav', 0.7);
     }
@@ -97,6 +103,15 @@ class SfxService {
       _play(kind == BladeKind.chain ? 'catch_chain.wav' : 'catch.wav', 0.45);
 
   static void playHit() => _play('hit.wav', 0.8);
+
+  /// The Ottoman slap landing: a loud, fleshy "ŞAAK!".
+  static void playSlap() => _play('slap.wav', 0.95);
+
+  /// One beat of the pre-match 3-2-1.
+  static void playCountdownTick() => _play('countdown_tick.wav', 0.8);
+
+  /// The "SAVAŞ!" moment when the match starts.
+  static void playCountdownGo() => _play('countdown_go.wav', 0.9);
 }
 
 /// Looping battle music, played only while a match is in progress.

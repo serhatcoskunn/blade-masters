@@ -84,7 +84,7 @@ class ArenaSim {
 
     if (ent.bladeState == BladeCombatState.out) {
       final step = speed * dt;
-      if (spec.kind == BladeKind.chain) {
+      if (isTethered(spec.kind)) {
         ent.bladeSpin = math.atan2(ent.bladeDirY, ent.bladeDirX);
       }
       ent.bladeX += ent.bladeDirX * step;
@@ -114,7 +114,7 @@ class ArenaSim {
       ent.bladeX += (dx / dist) * returnStep;
       ent.bladeY += (dy / dist) * returnStep;
       // The chain blade keeps its tip pointing away from the thrower
-      if (spec.kind == BladeKind.chain) ent.bladeSpin = math.atan2(-dy, -dx);
+      if (isTethered(spec.kind)) ent.bladeSpin = math.atan2(-dy, -dx);
     }
     return false;
   }
@@ -137,5 +137,20 @@ class ArenaSim {
     final pd = math.max(1.0, hypot(px, py));
     target.pullVx = px / pd * kChainPullSpeed;
     target.pullVy = py / pd * kChainPullSpeed;
+  }
+
+  /// Ottoman slap: knocks [target] away from [thrower].
+  static void applySlapPush(PlayerStateModel target, double fromX, double fromY) {
+    final px = target.x - fromX;
+    final py = target.y - fromY;
+    final pd = math.max(1.0, hypot(px, py));
+    target.pullVx = px / pd * kSlapPushSpeed;
+    target.pullVy = py / pd * kSlapPushSpeed;
+  }
+
+  /// Applies the chain yank or the slap knock-back for a [kind] hit.
+  static void applyHitImpulse(BladeKind kind, PlayerStateModel target, double fromX, double fromY) {
+    if (kind == BladeKind.chain) applyChainPull(target, fromX, fromY);
+    if (kind == BladeKind.slap) applySlapPush(target, fromX, fromY);
   }
 }

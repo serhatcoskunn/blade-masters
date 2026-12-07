@@ -549,21 +549,33 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     final ty = target?.renderY ?? y;
     target?.flashTimer = 0.16;
 
-    // Only our own blade is heard
-    if (mine) SfxService.playHit();
-
     final attacker = players[attackerId];
-    final chainHook = attacker != null && getBladeSpecById(attacker.bladeId).kind == BladeKind.chain;
-    if (chainHook) {
-      if (target != null) _addShockwave(tx, ty, const Color(0xFFC084FC), 34, 0.18);
+    final attackKind = attacker == null ? BladeKind.straight : getBladeSpecById(attacker.bladeId).kind;
+
+    // Only our own blade is heard; a slap is loud enough for both sides
+    if (attackKind == BladeKind.slap) {
+      if (mine || onMe) SfxService.playSlap();
+    } else if (mine) {
+      SfxService.playHit();
+    }
+
+    if (attacker != null && isTethered(attackKind)) {
+      if (target != null) {
+        if (attackKind == BladeKind.slap) {
+          _addShockwave(tx, ty, const Color(0xFFFCA5A5), 58, 0.22);
+          _addFloatingText(tx, ty - 52, 'ŞAAK!', const Color(0xFFFFE4C4), size: 24);
+        } else {
+          _addShockwave(tx, ty, const Color(0xFFC084FC), 34, 0.18);
+        }
+      }
       if (!network.isOfflinePractice) {
-        // Our blade is predicted locally: reel the chain in when it hooks
+        // Our blade is predicted locally: pull the chain / arm back on a hit
         final me = localPlayer;
         if (mine && me != null && me.bladeState == BladeCombatState.out) {
           me.bladeState = BladeCombatState.returning;
         }
-        // ...and feel the yank right away when we are the one hooked
-        if (onMe && me != null) ArenaSim.applyChainPull(me, attacker.x, attacker.y);
+        // ...and feel the yank / the slap right away when it is us
+        if (onMe && me != null) ArenaSim.applyHitImpulse(attackKind, me, attacker.x, attacker.y);
       }
     }
 
@@ -937,7 +949,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       p.renderBladeSpin = spin;
     } else {
       final kind = getBladeSpecById(p.bladeId).kind;
-      if (kind == BladeKind.chain) {
+      if (isTethered(kind)) {
         p.renderBladeSpin = spin; // points along its flight
       } else {
         p.renderBladeSpin += flightSpinFor(kind) * dt;
@@ -1299,6 +1311,8 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
 
       if (spec.kind == BladeKind.chain && p.bladeState != BladeCombatState.orbit) {
         _drawChain(canvas, p);
+      } else if (spec.kind == BladeKind.slap && p.bladeState != BladeCombatState.orbit) {
+        _drawArm(canvas, p, spec);
       } else {
         _drawTrail(canvas, p, spec);
       }
@@ -1390,6 +1404,66 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
       }
       canvas.restore();
     }
+  }
+
+  /// Stretchy arm from the thrower's shoulder to the slapping hand, in a
+  /// red Ottoman sleeve with a gold cuff near the wrist.
+  void _drawArm(Canvas canvas, PlayerStateModel p, BladeSpec spec) {
+    const wristBack = 14.0; // wrist offset behind the hand's centre
+    final ex = p.renderBladeX - math.cos(p.renderBladeSpin) * wristBack;
+    final ey = p.renderBladeY - math.sin(p.renderBladeSpin) * wristBack;
+    var dx = ex - p.renderX;
+    var dy = ey - p.renderY;
+    final full = hypot(dx, dy);
+    if (full < 4) return;
+    dx /= full;
+    dy /= full;
+    final sx = p.renderX + dx * p.radius * 0.7;
+    final sy = p.renderY + dy * p.radius * 0.7;
+    final len = full - p.radius * 0.7;
+    if (len < 4) return;
+
+    // A little wobble while the arm springs back
+    final wob = p.bladeState == BladeCombatState.returning ? math.sin(globalTime * 34) * math.min(6.0, len * 0.05) : 0.0;
+    final mid = Offset(sx + dx * len * 0.5 - dy * wob, sy + dy * len * 0.5 + dx * wob);
+    final path = Path()
+      ..moveTo(sx, sy)
+      ..quadraticBezierTo(mid.dx, mid.dy, ex, ey);
+
+    _stroke.strokeCap = StrokeCap.round;
+    // Shadow, ink outline, sleeve, highlight
+    _stroke
+      ..color = const Color(0x44111827)
+      ..strokeWidth = 13;
+    canvas.save();
+    canvas.translate(2, 4);
+    canvas.drawPath(path, _stroke);
+    canvas.restore();
+    _stroke
+      ..color = const Color(0xFF1F1A17)
+      ..strokeWidth = 14;
+    canvas.drawPath(path, _stroke);
+    _stroke
+      ..color = spec.edgeColor
+      ..strokeWidth = 10;
+    canvas.drawPath(path, _stroke);
+    _stroke
+      ..color = const Color(0x55FFFFFF)
+      ..strokeWidth = 3;
+    canvas.drawPath(path.shift(Offset(-dy * 2, dx * 2 - 1)), _stroke);
+
+    // Gold cuff just before the wrist
+    final cx = ex - dx * 5;
+    final cy = ey - dy * 5;
+    _stroke
+      ..color = const Color(0xFF1F1A17)
+      ..strokeWidth = 16;
+    canvas.drawLine(Offset(cx - dx * 3, cy - dy * 3), Offset(cx + dx * 3, cy + dy * 3), _stroke);
+    _stroke
+      ..color = const Color(0xFFFACC15)
+      ..strokeWidth = 12;
+    canvas.drawLine(Offset(cx - dx * 2, cy - dy * 2), Offset(cx + dx * 2, cy + dy * 2), _stroke);
+    _stroke.strokeCap = StrokeCap.butt;
   }
 
   void _drawTrail(Canvas canvas, PlayerStateModel p, BladeSpec spec) {

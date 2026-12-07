@@ -354,6 +354,8 @@ class GameArt {
         _paintKunai(c, spec);
       case BladeKind.shuriken:
         _paintShuriken(c, spec);
+      case BladeKind.slap:
+        _paintSlapHand(c, spec);
       case BladeKind.straight:
         _paintBlade(c, spec);
     }
@@ -478,6 +480,65 @@ class GameArt {
         ..strokeWidth = 2.4
         ..strokeJoin = StrokeJoin.round,
     );
+  }
+
+  /// Open slapping hand seen from above: fingers point along +x, the wrist
+  /// (where the stretchy arm attaches) is at the back, thumb to one side.
+  static void _paintSlapHand(Canvas c, BladeSpec spec) {
+    c.translate(30, 22);
+    final skin = spec.bladeColor;
+    final hsl = HSLColor.fromColor(skin);
+    final shade = hsl.withLightness((hsl.lightness - 0.16).clamp(0.05, 1.0)).toColor();
+    final ink = Paint()
+      ..color = _ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    final fill = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color.lerp(skin, Colors.white, 0.35)!, skin, shade],
+        stops: const [0.0, 0.5, 1.0],
+      ).createShader(const Rect.fromLTWH(-16, -16, 44, 32));
+
+    // Four fingers, slightly fanned, longest in the middle
+    const fingers = [
+      (y: -9.0, len: 15.0, a: -0.14),
+      (y: -3.0, len: 18.0, a: -0.04),
+      (y: 3.0, len: 17.0, a: 0.05),
+      (y: 8.6, len: 13.0, a: 0.15),
+    ];
+    for (final f in fingers) {
+      c.save();
+      c.translate(6, f.y);
+      c.rotate(f.a);
+      final r = RRect.fromRectAndRadius(Rect.fromLTWH(-2, -2.9, f.len + 2, 5.8), const Radius.circular(2.9));
+      c.drawRRect(r, fill);
+      c.drawRRect(r, ink);
+      c.restore();
+    }
+    // Thumb, sticking out sideways
+    c.save();
+    c.translate(-2, -9);
+    c.rotate(-0.95);
+    final thumb = RRect.fromRectAndRadius(const Rect.fromLTWH(-1, -3.1, 13, 6.2), const Radius.circular(3.1));
+    c.drawRRect(thumb, fill);
+    c.drawRRect(thumb, ink);
+    c.restore();
+    // Palm over the finger roots
+    final palm = RRect.fromRectAndRadius(const Rect.fromLTWH(-9, -11, 18, 22), const Radius.circular(7));
+    c.drawRRect(palm, fill);
+    c.drawRRect(palm, ink);
+    // Knuckle creases
+    final crease = Paint()
+      ..color = shade
+      ..strokeWidth = 1.3
+      ..strokeCap = StrokeCap.round;
+    c.drawLine(const Offset(5, -7), const Offset(5, 7), crease);
+    // Red-hot glow on the palm: this hand means business
+    c.drawCircle(const Offset(0, 0), 5, Paint()..color = spec.edgeColor.withValues(alpha: 0.35));
   }
 
   /// Chain kunai: the tip points along +x, the chain ring sits at the back.

@@ -4,10 +4,21 @@
  * - boomerang: flies straight like the others but can hit again on the way back
  * - chain:     short throw on a chain that yanks a hit target closer
  * - shuriken:  ninja star, flies straight and whirls very fast
+ * - slap:      Ottoman slap: the arm shoots out and the open hand knocks one
+ *              target flying backwards
  */
-export type BladeKind = 'straight' | 'boomerang' | 'chain' | 'shuriken';
+export type BladeKind = 'straight' | 'boomerang' | 'chain' | 'shuriken' | 'slap';
 /** Chain: speed the hit target is yanked towards the thrower (units/s). */
 export const CHAIN_PULL_SPEED = 520;
+/** Slap: speed the hit target is knocked away from the thrower (units/s). */
+export const SLAP_PUSH_SPEED = 900;
+/**
+ * Chain and slap stay attached to the thrower, point along their flight and
+ * hit only one target per throw.
+ */
+export function isTethered(kind: BladeKind): boolean {
+  return kind === 'chain' || kind === 'slap';
+}
 /**
  * Every blade, whatever its kind or range, takes the same time to fly out
  * and come back. Catalog throw speeds are set so that
@@ -24,6 +35,7 @@ export function flightSpinFor(kind: BladeKind): number {
     case 'shuriken':
       return 34;
     case 'chain':
+    case 'slap':
       return 0;
     default:
       return 18;
@@ -163,6 +175,23 @@ export const BLADE_CATALOG: BladeSpec[] = [
     orbitSpeed: 3.4,
     throwSpeed: 589,
     range: 260,
+    speedMult: 1.0,
+    orbitRadius: 48,
+    rx: 48,
+    ry: 48,
+  },
+  {
+    id: 'ottoman_slap',
+    kind: 'slap',
+    name: 'Osmanlı Tokadı',
+    price: 500,
+    bladeColor: '#f5c9a0',
+    edgeColor: '#dc2626',
+    trailColor: 'rgba(220, 38, 38, 0.5)',
+    damage: 52,
+    orbitSpeed: 3.4,
+    throwSpeed: 533,
+    range: 240,
     speedMult: 1.0,
     orbitRadius: 48,
     rx: 48,

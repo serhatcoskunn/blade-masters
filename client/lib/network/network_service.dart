@@ -671,10 +671,11 @@ class NetworkService {
       target.flashTimer = 0.16;
       target.sinceDamage = 0;
 
-      final chain = spec.kind == BladeKind.chain;
+      final chain = isTethered(spec.kind);
       if (chain) {
-        // Hooked: yank the target towards the thrower and reel the chain in
-        ArenaSim.applyChainPull(target, ent.x, ent.y);
+        // Hooked (yanked closer) or slapped (knocked away); the chain / arm
+        // then comes straight back
+        ArenaSim.applyHitImpulse(spec.kind, target, ent.x, ent.y);
         if (ent.bladeState == BladeCombatState.out) ent.bladeState = BladeCombatState.returning;
       }
 
@@ -709,7 +710,7 @@ class NetworkService {
           _offlineInputDy = 0;
         }
       }
-      // A chain blade hooks only one target per throw
+      // A chain blade or a slap hits only one target per throw
       if (chain) return;
     }
   }

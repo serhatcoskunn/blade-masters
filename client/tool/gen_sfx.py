@@ -217,6 +217,70 @@ def hit(rnd):
     return soft_clip(mix([b * 1.0 for b in body], [c * 0.9 for c in crack], [s * 0.6 for s in slice_]), 1.8)
 
 
+def bell(dur, freq, decay, partials=((1, 1.0), (2, 0.35), (3, 0.12), (4.2, 0.06))):
+    """Rounded mallet/bell tone: a few partials, 4 ms attack, exp decay."""
+    out = []
+    attack = SR * 0.004
+    for i in range(int(SR * dur)):
+        t = i / SR
+        env = min(1.0, i / attack) * math.exp(-t * decay)
+        s = 0.0
+        for mult, amp in partials:
+            # Higher partials die faster, so the tone mellows as it rings
+            s += amp * math.sin(2 * math.pi * freq * mult * t) * math.exp(-t * decay * (mult - 1) * 0.6)
+        out.append(s * env)
+    return out
+
+
+def countdown_tick(rnd):
+    """The '3', '2', '1' beat: a punchy mallet tone with a soft knock."""
+    tone = bell(0.32, 784, 11)  # G5
+    knock = catch(rnd)
+    return soft_clip(mix(tone, [k * 0.5 for k in knock]), 1.3)
+
+
+def countdown_go(rnd):
+    """'SAVAŞ!': an octave-up major chord stab with a rising whoosh."""
+    dur = 0.75
+    chord = mix(bell(dur, 1568, 5),           # G6
+                [s * 0.7 for s in bell(dur, 1976, 5)],   # B6
+                [s * 0.6 for s in bell(dur, 2349, 5)],   # D7
+                [s * 0.8 for s in bell(dur, 784, 4)])    # G5 body
+    w = whoosh(rnd, 0.35, 500, 2600, peak_at=0.7)
+    return soft_clip(mix(chord, [s * 0.6 for s in w], [s * 0.6 for s in thump(0.3, 160, 60, 14)]), 1.5)
+
+
+def throw_slap(rnd):
+    """Arm winding out: a fat low whoosh with a sleeve flapping in it."""
+    dur = 0.32
+    w = whoosh(rnd, dur, 220, 1100, peak_at=0.45, q=0.8)
+    out = []
+    for i, s in enumerate(w):
+        t = i / SR
+        flap = 0.7 + 0.3 * math.sin(2 * math.pi * 38 * t)
+        out.append(s * flap)
+    return soft_clip(out, 2.0)
+
+
+def slap(rnd):
+    """Open palm on a cheek: a very sharp broadband crack, a fleshy
+    mid-range 'pap' under it and a short room ring."""
+    dur = 0.34
+    n = int(SR * dur)
+    crack = filt(white(n, rnd), 'hp', lambda t: 1800)
+    crack = [c * math.exp(-i / (SR * 0.0045)) for i, c in enumerate(crack)]
+    flesh = filt(white(n, rnd), 'bp', lambda t: 1100 - 500 * min(1.0, t / 0.03), 1.6)
+    flesh = [f * math.exp(-i / (SR * 0.016)) for i, f in enumerate(flesh)]
+    body = thump(dur, 260, 120, 30)
+    # Two quick reflections make it sound like it echoes off the arena
+    room = [0.0] * n
+    for delay, gain in ((0.031, 0.32), (0.067, 0.18)):
+        d = int(SR * delay)
+        for i in range(n - d):
+            room[i + d] += (crack[i] * 0.8 + flesh[i]) * gain
+    return soft_clip(mix([c * 1.3 for c in crack], [f * 1.2 for f in flesh], [b * 0.55 for b in body], room), 2.4)
+
+
 if __name__ == '__main__':
     rnd = random.Random(11)
     write('throw_straight.wav', throw_straight(rnd), -4)
@@ -225,4 +289,8 @@ if __name__ == '__main__':
     write('catch.wav', catch(rnd), -10)
     write('catch_chain.wav', catch_chain(rnd), -8)
     write('hit.wav', hit(rnd), -2)
+    write('countdown_tick.wav', countdown_tick(rnd), -4)
+    write('countdown_go.wav', countdown_go(rnd), -3)
+    write('throw_slap.wav', throw_slap(rnd), -4)
+    write('slap.wav', slap(rnd), -1)
     print('written to', os.path.abspath(OUT))

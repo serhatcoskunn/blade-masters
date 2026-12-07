@@ -5,10 +5,19 @@ import 'package:flutter/material.dart';
 /// - boomerang: flies straight like the others but can hit again on the way back
 /// - chain:     short throw on a chain that yanks a hit target closer
 /// - shuriken:  ninja star, flies straight and whirls very fast
-enum BladeKind { straight, boomerang, chain, shuriken }
+/// - slap:      Ottoman slap: the arm shoots out, the open hand smacks one
+///              target and sends it flying backwards
+enum BladeKind { straight, boomerang, chain, shuriken, slap }
+
+/// Chain and slap stay attached to the thrower (chain links / a stretched
+/// arm), point along their flight and hit only one target per throw.
+bool isTethered(BladeKind kind) => kind == BladeKind.chain || kind == BladeKind.slap;
 
 /// Chain: speed the hit target is yanked towards the thrower (units/s).
 const double kChainPullSpeed = 520;
+
+/// Slap: speed the hit target is knocked away from the thrower (units/s).
+const double kSlapPushSpeed = 900;
 
 /// Every blade, whatever its kind or range, takes the same time to fly out
 /// and come back. Catalog throw speeds are set so that
@@ -24,6 +33,7 @@ double flightSpinFor(BladeKind kind) => switch (kind) {
       BladeKind.boomerang => 26.0,
       BladeKind.shuriken => 34.0,
       BladeKind.chain => 0.0,
+      BladeKind.slap => 0.0,
       BladeKind.straight => 18.0,
     };
 
@@ -204,6 +214,23 @@ final List<BladeSpec> kBladeCatalog = [
     trailColor: const Color(0x80A855F7),
     orbitSpeed: 3.4,
     throwSpeed: 589,
+    orbitRadius: 48,
+  ),
+  BladeSpec(
+    id: 'ottoman_slap',
+    kind: BladeKind.slap,
+    name: 'Osmanlı Tokadı',
+    ability: 'El uzanır, tokadı yiyen uçar',
+    price: 500,
+    damage: 52,
+    range: 240,
+    speedMult: 1.0,
+    bladeColor: const Color(0xFFF5C9A0),
+    edgeColor: const Color(0xFFDC2626),
+    trailColor: const Color(0x80DC2626),
+    orbitSpeed: 3.4,
+    // (240 - 48) / kThrowOutTime
+    throwSpeed: 533,
     orbitRadius: 48,
   ),
 ];

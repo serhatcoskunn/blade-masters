@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../game/art.dart';
 import '../models/blade_catalog.dart';
+import '../models/character_catalog.dart';
 import '../models/game_models.dart';
 import '../models/map_config.dart';
 import '../services/storage_service.dart';
@@ -88,6 +89,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> with SingleTickerPr
   Widget build(BuildContext context) {
     final gold = StorageService.getGold();
     final blade = getBladeSpecById(StorageService.getEquippedBlade());
+    final character = getCharacterById(StorageService.getEquippedCharacter());
     final mapId = StorageService.getSelectedMap();
 
     return Stack(
@@ -129,7 +131,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> with SingleTickerPr
                             width: 300,
                             height: 215,
                             child: RepaintBoundary(
-                              child: CustomPaint(painter: _HeroPreviewPainter(_anim, _art, blade)),
+                              child: CustomPaint(painter: _HeroPreviewPainter(_anim, _art, blade, character.id)),
                             ),
                           ),
                           Container(
@@ -140,7 +142,7 @@ class _MainLobbyOverlayState extends State<MainLobbyOverlay> with SingleTickerPr
                               border: Border.all(color: blade.edgeColor, width: 2.5),
                             ),
                             child: Text(
-                              blade.name.toUpperCase(),
+                              '${character.name.toUpperCase()} · ${blade.name.toUpperCase()}',
                               style: TextStyle(fontFamily: 'LilitaOne', fontSize: 15, color: blade.bladeColor, shadows: kBrawlShadows),
                             ),
                           ),
@@ -447,7 +449,7 @@ class _ShopButton extends StatelessWidget {
           children: [
             const Icon(Icons.storefront_rounded, color: Colors.white, size: 24, shadows: kBrawlShadows),
             const SizedBox(width: 8),
-            const Text('BIÇAK MARKETİ', style: TextStyle(fontFamily: 'LilitaOne', fontSize: 17, color: Colors.white, shadows: kBrawlShadows)),
+            const Text('MARKET', style: TextStyle(fontFamily: 'LilitaOne', fontSize: 17, color: Colors.white, shadows: kBrawlShadows)),
             const Spacer(),
             Container(
               width: 14,
@@ -623,7 +625,8 @@ class _HeroPreviewPainter extends CustomPainter {
   final Animation<double> anim;
   final GameArt? art;
   final BladeSpec blade;
-  _HeroPreviewPainter(this.anim, this.art, this.blade) : super(repaint: anim);
+  final String characterId;
+  _HeroPreviewPainter(this.anim, this.art, this.blade, this.characterId) : super(repaint: anim);
 
   static final PlayerStateModel _dummy = PlayerStateModel(id: 'preview', name: '');
 
@@ -695,6 +698,7 @@ class _HeroPreviewPainter extends CustomPainter {
     canvas.translate(0, -bob);
     // Looks towards the viewer, glancing left and right
     canvas.rotate(math.pi * 0.42 + math.sin(t * 0.9) * 0.45);
+    _dummy.characterId = characterId;
     a.body(_dummy, true).draw(canvas, 0, 0, p);
     canvas.restore();
     a.bodyShade.draw(canvas, 0, -bob, p);
@@ -704,5 +708,5 @@ class _HeroPreviewPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _HeroPreviewPainter oldDelegate) => oldDelegate.blade.id != blade.id || oldDelegate.art != art;
+  bool shouldRepaint(covariant _HeroPreviewPainter oldDelegate) => oldDelegate.blade.id != blade.id || oldDelegate.characterId != characterId || oldDelegate.art != art;
 }

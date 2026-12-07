@@ -68,6 +68,8 @@ class PlayerStateModel {
   int kills;
   bool isBot;
   String bladeId;
+  /// Cosmetic character look (see character_catalog.dart).
+  String characterId;
   BladeCombatState bladeState;
   double bladeAngle;
   double bladeSpin;
@@ -150,6 +152,7 @@ class PlayerStateModel {
     this.kills = 0,
     this.isBot = false,
     this.bladeId = 'steel',
+    this.characterId = 'knight',
     this.bladeState = BladeCombatState.orbit,
     this.bladeAngle = 0,
     this.bladeSpin = 0,
@@ -226,6 +229,7 @@ class PlayerStateModel {
     speed = d('speed', isBot ? 185 : 245);
     kills = (json['kills'] as num?)?.toInt() ?? kills;
     bladeId = json['bladeId']?.toString() ?? bladeId;
+    characterId = json['characterId']?.toString() ?? characterId;
     bladeAngle = d('bladeAngle', bladeAngle);
     bladeSpin = d('bladeSpin', bladeSpin);
     bladeX = d('bladeX', bladeX);

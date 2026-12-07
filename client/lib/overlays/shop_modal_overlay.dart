@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../game/art.dart';
 import '../game/orbit_blade_game.dart';
 import '../models/blade_catalog.dart';
+import '../models/character_catalog.dart';
 import '../services/storage_service.dart';
 
 class ShopModalOverlay extends StatefulWidget {
@@ -28,6 +29,12 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> with SingleTickerPr
   late int _gold;
   late final AnimationController _spin;
 
+  /// false: blades tab, true: characters tab.
+  bool _charTab = false;
+  late List<String> _ownedChars;
+  late String _equippedCharId;
+  late String _selectedCharId;
+
   @override
   void initState() {
     super.initState();
@@ -35,6 +42,9 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> with SingleTickerPr
     _equippedBladeId = StorageService.getEquippedBlade();
     _selectedId = _equippedBladeId;
     _gold = StorageService.getGold();
+    _ownedChars = StorageService.getOwnedCharacters();
+    _equippedCharId = StorageService.getEquippedCharacter();
+    _selectedCharId = _equippedCharId;
     _spin = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
   }
 
@@ -61,6 +71,21 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> with SingleTickerPr
       _gold = StorageService.getGold();
       _ownedBlades = StorageService.getOwnedBlades();
       _equippedBladeId = blade.id;
+    });
+  }
+
+  Future<void> _handleCharAction(CharacterSpec ch) async {
+    if (!_ownedChars.contains(ch.id)) {
+      if (_gold < ch.price) return;
+      if (!await StorageService.spendGold(ch.price)) return;
+      await StorageService.addOwnedCharacter(ch.id);
+      widget.game.goldNotifier.value = StorageService.getGold();
+    }
+    await StorageService.setEquippedCharacter(ch.id);
+    setState(() {
+      _gold = StorageService.getGold();
+      _ownedChars = StorageService.getOwnedCharacters();
+      _equippedCharId = ch.id;
     });
   }
 
@@ -93,9 +118,9 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> with SingleTickerPr
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(flex: 5, child: _showcase(selected)),
+                  Expanded(flex: 5, child: _charTab ? _charShowcase(getCharacterById(_selectedCharId)) : _showcase(selected)),
                   const SizedBox(width: 12),
-                  Expanded(flex: 7, child: _grid()),
+                  Expanded(flex: 7, child: _charTab ? _charGrid() : _grid()),
                 ],
               ),
             ),
@@ -108,15 +133,9 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> with SingleTickerPr
   Widget _header() {
     return Row(
       children: [
-        Text(
-          'BIÇAK DÜKKANI',
-          style: TextStyle(
-            fontFamily: 'LilitaOne',
-            fontSize: 22,
-            color: const Color(0xFFFACC15),
-            shadows: _kBrawlShadows,
-          ),
-        ),
+        _TabButton(label: 'BIÇAKLAR', active: !_charTab, onTap: () => setState(() => _charTab = false)),
+        const SizedBox(width: 8),
+        _TabButton(label: 'KARAKTERLER', active: _charTab, onTap: () => setState(() => _charTab = true)),
         const SizedBox(width: 14),
         _GoldChip(gold: _gold),
         const Spacer(),
@@ -205,6 +224,102 @@ class _ShopModalOverlayState extends State<ShopModalOverlay> with SingleTickerPr
         ],
       ),
     );
+  }
+
+  /// Big turning preview of the selected character.
+  Widget _charShowcase(CharacterSpec ch) {
+    final owned = _ownedChars.contains(ch.id);
+    final equipped = _equippedCharId == ch.id;
+    final affordable = _gold >= ch.price;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.black, width: 3),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: AnimatedBuilder(
+              animation: _spin,
+              builder: (context, _) => CustomPaint(
+                painter: _CharacterPedestalPainter(ch, _spin.value * math.pi * 2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              ch.name,
+              style: TextStyle(fontFamily: 'LilitaOne', fontSize: 20, color: ch.accent, shadows: _kBrawlShadows),
+            ),
+          ),
+          Text(
+            '★ ${ch.tagline}',
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontFamily: 'Nunito', color: Color(0xFFCBD5E1), fontSize: 11, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Sadece görünüş, güç farkı yok',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontFamily: 'Nunito', color: Color(0xFF64748B), fontSize: 10, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 10),
+          _ChunkyButton(
+            label: equipped
+                ? 'SEÇİLDİ'
+                : owned
+                    ? 'SEÇ'
+                    : '${ch.price} ALTIN AL',
+            colors: equipped
+                ? const [Color(0xFFFDE047), Color(0xFFF59E0B)]
+                : owned
+                    ? const [Color(0xFF4ADE80), Color(0xFF16A34A)]
+                    : affordable
+                        ? const [Color(0xFF38BDF8), Color(0xFF0284C7)]
+                        : const [Color(0xFF64748B), Color(0xFF475569)],
+            darkText: equipped,
+            onTap: equipped ? null : () => _handleCharAction(ch),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _charGrid() {
+    return LayoutBuilder(builder: (context, box) {
+      const cols = 3;
+      final rows = (kCharacterCatalog.length / cols).ceil();
+      final tileW = (box.maxWidth - (cols - 1) * 10) / cols;
+      final tileH = math.max(110.0, (box.maxHeight - 6 - (rows - 1) * 10) / rows);
+      return GridView.builder(
+        padding: const EdgeInsets.only(bottom: 6),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: cols,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          childAspectRatio: tileW / tileH,
+        ),
+        itemCount: kCharacterCatalog.length,
+        itemBuilder: (context, index) {
+          final ch = kCharacterCatalog[index];
+          return _CharacterTile(
+            character: ch,
+            owned: _ownedChars.contains(ch.id),
+            equipped: _equippedCharId == ch.id,
+            selected: _selectedCharId == ch.id,
+            affordable: _gold >= ch.price,
+            onTap: () => setState(() => _selectedCharId = ch.id),
+          );
+        },
+      );
+    });
   }
 
   Widget _grid() {
@@ -590,4 +705,214 @@ class _PedestalPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PedestalPainter old) => old.angle != angle || old.blade.id != blade.id;
+}
+
+class _TabButton extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  const _TabButton({required this.label, required this.active, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFFFACC15) : const Color(0xFF0F172A),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.black, width: 3),
+          boxShadow: active ? const [BoxShadow(color: Colors.black, offset: Offset(0, 3))] : null,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontFamily: 'LilitaOne',
+            fontSize: 16,
+            color: active ? Colors.black : const Color(0xFF94A3B8),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CharacterTile extends StatelessWidget {
+  final CharacterSpec character;
+  final bool owned;
+  final bool equipped;
+  final bool selected;
+  final bool affordable;
+  final VoidCallback onTap;
+
+  const _CharacterTile({
+    required this.character,
+    required this.owned,
+    required this.equipped,
+    required this.selected,
+    required this.affordable,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ch = character;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.fromLTRB(6, 6, 6, 7),
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(0, -0.25),
+            radius: 0.9,
+            colors: [
+              Color.lerp(const Color(0xFF0F172A), ch.accent, selected ? 0.38 : 0.18)!,
+              const Color(0xFF0F172A),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected ? Colors.white : (equipped ? const Color(0xFFFACC15) : Colors.black),
+            width: 3,
+          ),
+          boxShadow: [
+            const BoxShadow(color: Colors.black, offset: Offset(0, 4)),
+            if (selected) BoxShadow(color: ch.accent.withValues(alpha: 0.5), blurRadius: 14),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Opacity(
+                      opacity: owned ? 1 : 0.85,
+                      child: CustomPaint(painter: _CharacterIconPainter(ch.id)),
+                    ),
+                  ),
+                  if (equipped)
+                    const Positioned(top: 0, right: 0, child: _Badge(Icons.check_rounded, Color(0xFFFACC15), Colors.black)),
+                  if (!owned)
+                    const Positioned(top: 0, right: 0, child: _Badge(Icons.lock_rounded, Color(0xFF334155), Color(0xFFCBD5E1))),
+                ],
+              ),
+            ),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                ch.name,
+                style: TextStyle(fontFamily: 'LilitaOne', fontSize: 13, color: ch.accent, shadows: _kBrawlShadows),
+              ),
+            ),
+            const SizedBox(height: 3),
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              decoration: BoxDecoration(
+                color: equipped
+                    ? const Color(0xFFFACC15)
+                    : owned
+                        ? const Color(0xFF16A34A)
+                        : const Color(0xFF020617),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.black, width: 2),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                equipped ? 'SEÇİLDİ' : (owned ? 'SENİN' : '${ch.price} ALTIN'),
+                style: TextStyle(
+                  fontFamily: 'Nunito',
+                  fontWeight: FontWeight.w900,
+                  fontSize: 10.5,
+                  color: equipped
+                      ? Colors.black
+                      : owned
+                          ? Colors.white
+                          : (affordable ? const Color(0xFFFACC15) : const Color(0xFF94A3B8)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Paints a character (in the player's own blue) so its 64-unit art box
+/// spans [extent] pixels, rotated about its centre. Rotation 0 faces right;
+/// -pi/2 faces up, which shows the headgear best in the shop.
+void paintCharacterAt(Canvas canvas, String characterId, Offset center, double extent, double rotation) {
+  final s = extent / 64;
+  canvas.save();
+  canvas.translate(center.dx, center.dy);
+  canvas.rotate(rotation);
+  canvas.scale(s);
+  canvas.translate(-32, -32);
+  GameArt.paintBody(canvas, kMyPalette, characterId);
+  canvas.restore();
+}
+
+class _CharacterIconPainter extends CustomPainter {
+  final String characterId;
+  _CharacterIconPainter(this.characterId);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    paintCharacterAt(canvas, characterId, Offset(size.width / 2, size.height / 2), math.min(size.width, size.height) * 1.05, -math.pi / 2);
+  }
+
+  @override
+  bool shouldRepaint(_CharacterIconPainter old) => old.characterId != characterId;
+}
+
+/// Pedestal with the selected character glancing left and right above it.
+class _CharacterPedestalPainter extends CustomPainter {
+  final CharacterSpec character;
+  final double angle;
+  _CharacterPedestalPainter(this.character, this.angle);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height * 0.46);
+    final r = math.min(size.width, size.height) * 0.48;
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..shader = RadialGradient(colors: [
+          character.accent.withValues(alpha: 0.35),
+          character.accent.withValues(alpha: 0.0),
+        ]).createShader(Rect.fromCircle(center: c, radius: r)),
+    );
+    final disc = Rect.fromCenter(center: Offset(c.dx, c.dy + r * 0.72), width: r * 1.5, height: r * 0.34);
+    canvas.drawOval(disc.shift(const Offset(0, 4)), Paint()..color = Colors.black);
+    canvas.drawOval(
+      disc,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF475569), Color(0xFF1E293B)],
+        ).createShader(disc),
+    );
+    canvas.drawOval(
+      disc.deflate(r * 0.08),
+      Paint()
+        ..color = character.accent.withValues(alpha: 0.7)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    final bob = math.sin(angle * 2) * r * 0.04;
+    // Faces the viewer (down), glancing side to side
+    final rot = math.pi / 2 + math.sin(angle) * 0.5;
+    paintCharacterAt(canvas, character.id, c.translate(0, bob), r * 1.5, rot);
+  }
+
+  @override
+  bool shouldRepaint(_CharacterPedestalPainter old) => old.angle != angle || old.character.id != character.id;
 }

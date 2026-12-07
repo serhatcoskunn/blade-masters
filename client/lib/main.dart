@@ -209,6 +209,7 @@ class _GameScreenState extends State<GameScreen> {
       serverUrl: StorageService.getServerUrl(),
       playerName: _myName,
       bladeId: StorageService.getEquippedBlade(),
+      characterId: StorageService.getEquippedCharacter(),
       mapId: mapId,
     );
   }

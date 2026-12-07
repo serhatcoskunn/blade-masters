@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../game/orbit_blade_game.dart';
 import '../l10n/strings.dart';
@@ -6,7 +7,7 @@ import '../models/game_models.dart';
 import 'fullscreen_button.dart';
 
 const _kOutline = Color(0xFF0B0F1A);
-const _kPanel = Color(0xCC101626);
+const _kPanel = Color(0x99101626);
 
 const List<Shadow> kBrawlShadows = [
   Shadow(offset: Offset(0, 2), color: _kOutline),
@@ -34,11 +35,17 @@ class HudOverlay extends StatelessWidget {
           children: [
             Align(
               alignment: Alignment.topLeft,
-              child: RepaintBoundary(child: _PlayerCard(game: game)),
+              child: HudAutoFade(
+                game: game,
+                child: RepaintBoundary(child: _PlayerCard(game: game)),
+              ),
             ),
             Align(
               alignment: Alignment.topCenter,
-              child: RepaintBoundary(child: _CenterInfo(game: game)),
+              child: HudAutoFade(
+                game: game,
+                child: RepaintBoundary(child: _CenterInfo(game: game)),
+              ),
             ),
             Align(
               alignment: const Alignment(0, -0.62),
@@ -51,18 +58,24 @@ class HudOverlay extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _RoundIconButton(icon: Icons.close_rounded, color: const Color(0xFFE11D48), onTap: onLeaveMatch),
-                        const SizedBox(height: 8),
-                        _RoundIconButton(icon: Icons.tune_rounded, color: const Color(0xFF7C3AED), onTap: onToggleTuning),
-                        const SizedBox(height: 8),
-                        const FullscreenButton(),
-                      ],
+                    HudAutoFade(
+                      game: game,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _RoundIconButton(icon: Icons.close_rounded, color: const Color(0xFFE11D48), onTap: onLeaveMatch),
+                          const SizedBox(height: 8),
+                          _RoundIconButton(icon: Icons.tune_rounded, color: const Color(0xFF7C3AED), onTap: onToggleTuning),
+                          const SizedBox(height: 8),
+                          const FullscreenButton(),
+                        ],
+                      ),
                     ),
                     const SizedBox(width: 8),
-                    _Leaderboard(game: game),
+                    HudAutoFade(
+                      game: game,
+                      child: _Leaderboard(game: game),
+                    ),
                   ],
                 ),
               ),
@@ -88,8 +101,7 @@ class _ShowdownBanner extends StatefulWidget {
 class _ShowdownBannerState extends State<_ShowdownBanner> with SingleTickerProviderStateMixin {
   static const double _secs = 2.0;
   static const double _maxOpacity = 0.7;
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 2000));
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2000));
 
   @override
   void initState() {
@@ -125,7 +137,13 @@ class _ShowdownBannerState extends State<_ShowdownBanner> with SingleTickerProvi
         children: [
           Text(
             L10n.showdown,
-            style: const TextStyle(fontFamily: 'LilitaOne', fontSize: 30, letterSpacing: 2, color: Color(0xFFFBBF24), shadows: kBrawlShadows),
+            style: const TextStyle(
+              fontFamily: 'LilitaOne',
+              fontSize: 30,
+              letterSpacing: 2,
+              color: Color(0xFFFBBF24),
+              shadows: kBrawlShadows,
+            ),
           ),
           Text(
             L10n.lastTwo,
@@ -515,6 +533,62 @@ class _RoundIconButton extends StatelessWidget {
         ),
         child: Icon(icon, color: Colors.white, size: 22),
       ),
+    );
+  }
+}
+
+/// Fades a HUD element out while a player or a flying blade is underneath
+/// it, so the panel never hides the action; it comes back once the spot is
+/// clear. The element stays tappable while faded.
+class HudAutoFade extends StatefulWidget {
+  final OrbitBladeGame game;
+  final Widget child;
+
+  /// Opacity when nothing is underneath / when something is.
+  final double idleOpacity;
+  final double busyOpacity;
+
+  const HudAutoFade({super.key, required this.game, required this.child, this.idleOpacity = 1.0, this.busyOpacity = 0.28});
+
+  @override
+  State<HudAutoFade> createState() => _HudAutoFadeState();
+}
+
+class _HudAutoFadeState extends State<HudAutoFade> with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+  Duration _lastCheck = Duration.zero;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_onTick)..start();
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  void _onTick(Duration elapsed) {
+    // A few checks a second is plenty and keeps it cheap
+    if (elapsed - _lastCheck < const Duration(milliseconds: 90)) return;
+    _lastCheck = elapsed;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || !box.attached) return;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    final busy = widget.game.isScreenAreaBusy(rect);
+    if (busy != _busy) setState(() => _busy = busy);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedOpacity(
+      opacity: _busy ? widget.busyOpacity : widget.idleOpacity,
+      duration: Duration(milliseconds: _busy ? 160 : 320),
+      curve: Curves.easeOut,
+      child: widget.child,
     );
   }
 }

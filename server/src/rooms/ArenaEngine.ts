@@ -8,6 +8,7 @@ import {
   RETURN_MULT,
   flightSpinFor,
 } from '../shared/BladeCatalog';
+import { CHARACTER_IDS, DEFAULT_CHARACTER, validCharacter } from '../shared/CharacterCatalog';
 import { BOT_CONFIG, randomIn } from '../shared/BotConfig';
 import { metrics } from '../metrics';
 import {
@@ -95,6 +96,8 @@ export class EnginePlayer {
   deaths: number = 0;
   isBot: boolean = false;
   bladeId: string = 'steel';
+  /** Cosmetic look, see shared/CharacterCatalog.ts. */
+  characterId: string = DEFAULT_CHARACTER;
   dmgTimer: number = 0;
   shieldHits: number = 0;
   shieldTimer: number = 0;
@@ -268,6 +271,7 @@ export class ArenaEngine {
         player.name = data.name.trim().substring(0, 16);
       }
       if (typeof data?.bladeId === 'string') this.applyBlade(player, data.bladeId);
+      if (data?.characterId !== undefined) player.characterId = validCharacter(data.characterId);
       this.broadcastLobby();
     } else if (type === 'tune') {
       // Clients could otherwise give themselves any range or speed
@@ -341,6 +345,7 @@ export class ArenaEngine {
     this.rollBotAim(bot);
     const blades = BLADE_CATALOG.map((b) => b.id);
     this.applyBlade(bot, blades[Math.floor(Math.random() * blades.length)]);
+    bot.characterId = CHARACTER_IDS[Math.floor(Math.random() * CHARACTER_IDS.length)];
     this.players.set(bot.id, bot);
     if (spawnNow) this.respawnPlayer(bot);
   }
@@ -880,7 +885,8 @@ export class ArenaEngine {
    * v2 snapshot: [t, matchTime, phase, countdown, players, powerUps]
    * player:  [id, name, x, y, facing, hp, maxHp, kills, bladeId, bladeState,
    *           bladeAngle, bladeSpin, bladeX, bladeY, frozenAngle, dmgTimer,
-   *           shieldTimer, shieldHits, flags, radius, orbitRadius, speed]
+   *           shieldTimer, shieldHits, flags, radius, orbitRadius, speed,
+   *           characterId]
    *          bladeState: 0 orbit, 1 out, 2 return
    *          flags: 1 alive, 2 inBush, 4 isHidden
    * powerUp: [id, x, y, type]  type: 0 DAMAGE, 1 HEAL, 2 SHIELD
@@ -915,6 +921,7 @@ export class ArenaEngine {
         p.radius,
         p.blade.orbitRadius,
         p.speed,
+        p.characterId,
       ]);
     });
     const powerUps: unknown[] = [];
@@ -944,6 +951,7 @@ export class ArenaEngine {
         isBot: false,
         alive: p.alive,
         bladeId: p.bladeId,
+        characterId: p.characterId,
         bladeState: p.blade.state,
         bladeAngle: r3(p.blade.angle),
         bladeSpin: r3(p.blade.spin),

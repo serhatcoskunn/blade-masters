@@ -14,6 +14,7 @@ export interface PlayerNetData {
   isBot: boolean;
   alive?: boolean;
   bladeId: string;
+  characterId?: string;
   bladeState: BladeState;
   bladeAngle: number;
   bladeSpin: number;
@@ -55,6 +56,7 @@ export interface ClientThrowMessage {
 export interface ClientJoinMessage {
   name: string;
   bladeId: string;
+  characterId?: string;
   mapId: string;
 }
 

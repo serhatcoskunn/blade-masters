@@ -58,6 +58,29 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
   double cameraX = kWorldWidth / 2;
   double cameraY = kWorldHeight / 2;
   double zoom = 1.0;
+
+  /// Camera centre actually used by the last frame (after clamping).
+  double _renderCamX = kWorldWidth / 2;
+  double _renderCamY = kWorldHeight / 2;
+
+  /// True if a player or a flying blade is currently drawn inside
+  /// [screenRect] (logical screen pixels). The HUD uses it to fade panels
+  /// that would otherwise hide the action.
+  bool isScreenAreaBusy(Rect screenRect) {
+    if (size.x <= 0) return false;
+    final halfW = size.x / 2;
+    final halfH = size.y / 2;
+    Offset toScreen(double wx, double wy) => Offset((wx - _renderCamX) * zoom + halfW, (wy - _renderCamY) * zoom + halfH);
+    for (final p in players.values) {
+      if (!p.alive) continue;
+      final r = screenRect.inflate(p.radius * zoom);
+      if (r.contains(toScreen(p.renderX, p.renderY))) return true;
+      if (p.bladeState != BladeCombatState.orbit && screenRect.inflate(14 * zoom).contains(toScreen(p.renderBladeX, p.renderBladeY))) {
+        return true;
+      }
+    }
+    return false;
+  }
   double _lookX = 0;
   double _lookY = 0;
 
@@ -393,6 +416,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     dst.speed = src.speed;
     dst.radius = src.radius;
     dst.bladeId = src.bladeId;
+    dst.characterId = src.characterId;
     dst.bladeState = src.bladeState;
     dst.bladeAngle = src.bladeAngle;
     dst.frozenAngle = src.frozenAngle;
@@ -426,6 +450,7 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     me.shieldHits = sp.shieldHits;
     me.shieldTimer = sp.shieldTimer;
     me.bladeId = sp.bladeId;
+    me.characterId = sp.characterId;
 
     if (!network.isPlaying) {
       me.x = sp.x;
@@ -1013,6 +1038,9 @@ class OrbitBladeGame extends FlameGame with KeyboardEvents {
     // Keep the camera inside the arena (or centred if the arena is smaller)
     final camX = kWorldWidth <= viewHalfW * 2 ? kWorldWidth / 2 : cameraX.clamp(viewHalfW, kWorldWidth - viewHalfW);
     final camY = kWorldHeight <= viewHalfH * 2 ? kWorldHeight / 2 : cameraY.clamp(viewHalfH, kWorldHeight - viewHalfH);
+
+    _renderCamX = camX;
+    _renderCamY = camY;
 
     canvas.save();
     canvas.translate(halfW + sx, halfH + sy);

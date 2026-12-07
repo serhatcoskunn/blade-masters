@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../models/blade_catalog.dart';
+import '../models/character_catalog.dart';
 import '../models/game_models.dart';
 import '../models/map_config.dart';
 
@@ -118,8 +119,7 @@ class GameArt {
   /// Pixels per world unit for small sprites (characters, blades).
   static const double spriteScale = 3.0;
 
-  final Map<int, Sprite> _bodies = {};
-  Sprite? _myBody;
+  final Map<String, Sprite> _bodies = {};
   late final Sprite bodyShade;
   late final Sprite shadow;
   late final Sprite glow;
@@ -167,7 +167,6 @@ class GameArt {
     for (final s in _bodies.values) {
       s.dispose();
     }
-    _myBody?.dispose();
     bodyShade.dispose();
     shadow.dispose();
     glow.dispose();
@@ -224,18 +223,17 @@ class GameArt {
   // ---------------------------------------------------------------------------
 
   Sprite body(PlayerStateModel p, bool isMe) {
-    if (isMe) {
-      return _myBody ??= _bake(64, 64, spriteScale, 32, 32, (c) => _paintBody(c, kMyPalette));
-    }
-    final idx = p.colorIndex % kEnemyPalettes.length;
-    return _bodies[idx] ??= _bake(64, 64, spriteScale, 32, 32, (c) => _paintBody(c, kEnemyPalettes[idx]));
+    final ch = getCharacterById(p.characterId).id;
+    final idx = isMe ? -1 : p.colorIndex % kEnemyPalettes.length;
+    return _bodies['$ch|$idx'] ??= _bake(64, 64, spriteScale, 32, 32, (c) => paintBody(c, paletteFor(p, isMe), ch));
   }
 
   static TeamPalette paletteFor(PlayerStateModel p, bool isMe) =>
       isMe ? kMyPalette : kEnemyPalettes[p.colorIndex % kEnemyPalettes.length];
 
-  /// Top-down hero facing +x, centred at (32, 32).
-  static void _paintBody(Canvas c, TeamPalette pal) {
+  /// Top-down hero facing +x, centred at (32, 32) of a 64x64 box. The body
+  /// wears the team palette; [characterId] picks the head / outfit.
+  static void paintBody(Canvas c, TeamPalette pal, String characterId) {
     c.translate(32, 32);
     final outline = Paint()
       ..color = pal.outline
@@ -269,12 +267,12 @@ class GameArt {
     // Fists, slightly forward
     for (final sy in const [-1.0, 1.0]) {
       final o = Offset(12, sy * 19);
-      c.drawCircle(o, 5.2, Paint()..color = const Color(0xFFFFD7B0));
+      c.drawCircle(o, 5.2, Paint()..color = _skin);
       c.drawCircle(o, 5.2, outline..strokeWidth = 2.2);
     }
     outline.strokeWidth = 2.6;
 
-    // Main body / helmet
+    // Main body / head
     c.drawCircle(
       Offset.zero,
       21,
@@ -287,20 +285,69 @@ class GameArt {
         ).createShader(Rect.fromCircle(center: Offset.zero, radius: 21)),
     );
 
-    // Helmet crest running front to back
+    switch (characterId) {
+      case 'ninja':
+        _paintNinjaHead(c, pal);
+      case 'pirate':
+        _paintPirateHead(c, pal);
+      case 'viking':
+        _paintVikingHead(c, pal);
+        _paintVikingHorns(c);
+      case 'janissary':
+        _paintJanissaryHead(c, pal);
+      case 'sultan':
+        _paintSultanHead(c, pal);
+      default:
+        _paintKnightHead(c, pal, outline);
+    }
+
+    c.drawCircle(Offset.zero, 21, outline);
+  }
+
+  static const Color _skin = Color(0xFFFFD7B0);
+  static const Color _hair = Color(0xFF2B1B12);
+
+  static Paint _inkLine(TeamPalette pal, [double w = 2.0]) => Paint()
+    ..color = pal.outline
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = w
+    ..strokeJoin = StrokeJoin.round
+    ..strokeCap = StrokeCap.round;
+
+  /// Two eyes looking forward (+x).
+  static void _eyes(Canvas c, double x, {double gap = 5.6, bool left = true, bool right = true}) {
+    for (final sy in const [-1.0, 1.0]) {
+      if (sy < 0 && !left) continue;
+      if (sy > 0 && !right) continue;
+      c.drawOval(Rect.fromCenter(center: Offset(x, sy * gap), width: 6.0, height: 7.0), Paint()..color = Colors.white);
+      c.drawCircle(Offset(x + 1.6, sy * gap), 2.0, Paint()..color = const Color(0xFF0B0F1A));
+    }
+  }
+
+  /// Curled moustache at the front of the face.
+  static void _moustache(Canvas c, double x, Color color, TeamPalette pal) {
+    for (final sy in const [-1.0, 1.0]) {
+      final m = Path()
+        ..moveTo(x + 1, 0)
+        ..quadraticBezierTo(x + 4, sy * 7, x - 1, sy * 13)
+        ..quadraticBezierTo(x - 5, sy * 16, x - 8, sy * 12.5)
+        ..quadraticBezierTo(x - 3, sy * 11.5, x - 2.5, sy * 3)
+        ..close();
+      c.drawPath(m, Paint()..color = color);
+      c.drawPath(m, _inkLine(pal, 1.4));
+    }
+  }
+
+  // --- Şövalye: the original crested helmet with a visor ---
+  static void _paintKnightHead(Canvas c, TeamPalette pal, Paint outline) {
     final crest = RRect.fromRectAndRadius(const Rect.fromLTWH(-19, -3.2, 22, 6.4), const Radius.circular(3.2));
     c.drawRRect(crest, Paint()..color = pal.light.withValues(alpha: 0.9));
 
-    // Visor with eyes
     final visor = RRect.fromRectAndRadius(const Rect.fromLTWH(3, -12.5, 15, 25), const Radius.circular(7.5));
     c.drawRRect(visor, Paint()..color = const Color(0xFF1C2333));
     c.drawRRect(visor, outline..strokeWidth = 2.0);
     outline.strokeWidth = 2.6;
-    for (final sy in const [-1.0, 1.0]) {
-      c.drawOval(Rect.fromCenter(center: Offset(11.5, sy * 5.6), width: 6.4, height: 7.4), Paint()..color = Colors.white);
-      c.drawCircle(Offset(13.2, sy * 5.6), 2.1, Paint()..color = const Color(0xFF0B0F1A));
-    }
-    // Visor glint
+    _eyes(c, 11.5);
     c.drawLine(
       const Offset(6, -9),
       const Offset(6, -3),
@@ -309,8 +356,261 @@ class GameArt {
         ..strokeWidth = 1.6
         ..strokeCap = StrokeCap.round,
     );
+  }
 
-    c.drawCircle(Offset.zero, 21, outline);
+  // --- Ninja: dark hood with an eye slit, team-coloured headband ---
+  static void _paintNinjaHead(Canvas c, TeamPalette pal) {
+    // Headband tails flutter behind, over the backpack
+    for (final sy in const [-1.0, 1.0]) {
+      final tail = Path()
+        ..moveTo(-17, sy * 2)
+        ..quadraticBezierTo(-28, sy * 2, -34, sy * 9)
+        ..lineTo(-37, sy * 6.5)
+        ..quadraticBezierTo(-30, sy * 0.5, -17, sy * -1.5)
+        ..close();
+      c.drawPath(tail, Paint()..color = pal.base);
+      c.drawPath(tail, _inkLine(pal, 1.6));
+    }
+    c.drawCircle(Offset.zero, 18.5, Paint()..color = const Color(0xFF1E2030));
+    c.drawCircle(const Offset(-4, -5), 8, Paint()..color = const Color(0x22FFFFFF));
+    // Eye slit
+    final slit = RRect.fromRectAndRadius(const Rect.fromLTWH(7, -12, 9, 24), const Radius.circular(4.5));
+    c.drawRRect(slit, Paint()..color = _skin);
+    c.drawRRect(slit, _inkLine(pal, 1.4));
+    // Narrow, focused eyes
+    for (final sy in const [-1.0, 1.0]) {
+      c.drawOval(Rect.fromCenter(center: Offset(12, sy * 5.6), width: 4.2, height: 6.4), Paint()..color = Colors.white);
+      c.drawCircle(Offset(13, sy * 5.6), 1.7, Paint()..color = const Color(0xFF0B0F1A));
+    }
+    // Headband across the brow, knot at the back
+    final band = RRect.fromRectAndRadius(const Rect.fromLTWH(-1, -18.5, 5.5, 37), const Radius.circular(2.5));
+    c.drawRRect(band, Paint()..color = pal.base);
+    c.drawRRect(band, _inkLine(pal, 1.4));
+    c.drawCircle(const Offset(-17, 0), 3.6, Paint()..color = pal.dark);
+    c.drawCircle(const Offset(-17, 0), 3.6, _inkLine(pal, 1.4));
+  }
+
+  // --- Korsan: red dotted bandana, eye patch, gold earring ---
+  static void _paintPirateHead(Canvas c, TeamPalette pal) {
+    const red = Color(0xFFDC2626);
+    // Bandana tails at the back
+    for (final sy in const [-1.0, 1.0]) {
+      final tail = Path()
+        ..moveTo(-16, sy * 3)
+        ..quadraticBezierTo(-26, sy * 5, -31, sy * 11)
+        ..lineTo(-26, sy * 12)
+        ..quadraticBezierTo(-22, sy * 6, -15, sy * 6)
+        ..close();
+      c.drawPath(tail, Paint()..color = red);
+      c.drawPath(tail, _inkLine(pal, 1.5));
+    }
+    // Face
+    c.drawCircle(Offset.zero, 18.5, Paint()..color = _skin);
+    c.drawCircle(const Offset(5, 6), 10, Paint()..color = const Color(0x22000000));
+    // Bandana over the back of the head
+    final cap = Path()
+      ..moveTo(4, -18)
+      ..quadraticBezierTo(7, 0, 4, 18)
+      ..lineTo(-19, 18)
+      ..lineTo(-19, -18)
+      ..close();
+    c.save();
+    c.clipPath(Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: 18.5)));
+    c.drawPath(cap, Paint()..color = red);
+    for (final d in const [Offset(-10, -9), Offset(-3, 4), Offset(-12, 8), Offset(-2, -12), Offset(-14, -1)]) {
+      c.drawCircle(d, 1.6, Paint()..color = Colors.white);
+    }
+    c.drawPath(cap, _inkLine(pal, 1.6));
+    c.restore();
+    // Knot
+    c.drawCircle(const Offset(-16, 0), 4, Paint()..color = const Color(0xFFB91C1C));
+    c.drawCircle(const Offset(-16, 0), 4, _inkLine(pal, 1.4));
+    // One good eye, one patch with its strap
+    _eyes(c, 12, left: false);
+    c.drawLine(const Offset(12, -5.6), const Offset(2, -17.5), Paint()
+      ..color = const Color(0xFF111111)
+      ..strokeWidth = 1.8);
+    c.drawCircle(const Offset(12, -5.6), 4.2, Paint()..color = const Color(0xFF111111));
+    // Stubble beard
+    final beard = Path()
+      ..moveTo(15, -9)
+      ..quadraticBezierTo(21, 0, 15, 9)
+      ..quadraticBezierTo(18, 0, 15, -9);
+    c.drawPath(beard, Paint()..color = _hair.withValues(alpha: 0.75));
+    // Gold earring
+    c.drawCircle(const Offset(1, 18.5), 2.6, Paint()
+      ..color = const Color(0xFFFACC15)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6);
+  }
+
+  // --- Viking: horned helmet (horns under the shoulders) and a big beard ---
+  static void _paintVikingHorns(Canvas c) {
+    for (final sy in const [-1.0, 1.0]) {
+      final horn = Path()
+        ..moveTo(-8, sy * 10)
+        ..quadraticBezierTo(-12, sy * 27, 6, sy * 30)
+        ..lineTo(10, sy * 29)
+        ..quadraticBezierTo(-1, sy * 22, 2, sy * 11)
+        ..close();
+      c.drawPath(
+        horn,
+        Paint()
+          ..shader = LinearGradient(
+            colors: const [Color(0xFFF5E9D3), Color(0xFFC9B48E)],
+          ).createShader(horn.getBounds()),
+      );
+      c.drawPath(
+        horn,
+        Paint()
+          ..color = const Color(0xFF3B2A17)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+  }
+
+  static void _paintVikingHead(Canvas c, TeamPalette pal) {
+    const beardC = Color(0xFFE07A2C);
+    // Bushy beard poking out in front
+    final beard = Path()
+      ..moveTo(8, -14)
+      ..quadraticBezierTo(22, -14, 27, -4)
+      ..quadraticBezierTo(29, 0, 27, 4)
+      ..quadraticBezierTo(22, 14, 8, 14)
+      ..close();
+    c.drawPath(beard, Paint()..color = beardC);
+    c.drawPath(beard, _inkLine(pal, 1.8));
+    final strand = Paint()
+      ..color = const Color(0xFFB45309)
+      ..strokeWidth = 1.3
+      ..strokeCap = StrokeCap.round;
+    for (final y in const [-8.0, -3.0, 2.0, 7.0]) {
+      c.drawLine(Offset(16, y), Offset(23, y * 1.1), strand);
+    }
+    // Steel helmet dome with a riveted ridge
+    c.drawCircle(
+      const Offset(-2, 0),
+      16,
+      Paint()
+        ..shader = const RadialGradient(
+          center: Alignment(-0.3, -0.35),
+          colors: [Color(0xFFE2E8F0), Color(0xFF94A3B8), Color(0xFF475569)],
+          stops: [0.0, 0.5, 1.0],
+        ).createShader(Rect.fromCircle(center: const Offset(-2, 0), radius: 16)),
+    );
+    c.drawCircle(const Offset(-2, 0), 16, _inkLine(pal, 1.8));
+    final ridge = RRect.fromRectAndRadius(const Rect.fromLTWH(-18, -2.6, 30, 5.2), const Radius.circular(2.6));
+    c.drawRRect(ridge, Paint()..color = const Color(0xFF64748B));
+    c.drawRRect(ridge, _inkLine(pal, 1.2));
+    for (final x in const [-12.0, -4.0, 4.0]) {
+      c.drawCircle(Offset(x, 0), 1.2, Paint()..color = const Color(0xFFE2E8F0));
+    }
+    // Eyes peek out under the helmet rim
+    _eyes(c, 15, gap: 6.2);
+  }
+
+  // --- Yeniçeri: tall white börk with the cloth falling down the back,
+  // gold spoon holder at the front, curled moustache ---
+  static void _paintJanissaryHead(Canvas c, TeamPalette pal) {
+    const felt = Color(0xFFF8F5EE);
+    const feltShade = Color(0xFFD6D0C2);
+    const gold = Color(0xFFFACC15);
+    // Face at the front
+    c.drawCircle(Offset.zero, 18.5, Paint()..color = _skin);
+    // The long flap (yatırtma) draped down the back
+    final flap = Path()
+      ..moveTo(-6, -10)
+      ..quadraticBezierTo(-26, -12, -38, -6)
+      ..quadraticBezierTo(-41, 0, -38, 6)
+      ..quadraticBezierTo(-26, 12, -6, 10)
+      ..close();
+    c.drawPath(
+      flap,
+      Paint()
+        ..shader = const LinearGradient(colors: [feltShade, felt]).createShader(flap.getBounds()),
+    );
+    c.drawPath(flap, _inkLine(pal, 1.8));
+    c.drawLine(const Offset(-14, 0), const Offset(-36, 0), Paint()
+      ..color = feltShade
+      ..strokeWidth = 1.4);
+    // Börk crown seen from above, with a gold band
+    c.drawCircle(
+      const Offset(-6, 0),
+      12.5,
+      Paint()
+        ..shader = const RadialGradient(
+          center: Alignment(-0.3, -0.3),
+          colors: [Colors.white, felt, feltShade],
+          stops: [0.0, 0.6, 1.0],
+        ).createShader(Rect.fromCircle(center: const Offset(-6, 0), radius: 12.5)),
+    );
+    c.drawCircle(const Offset(-6, 0), 12.5, Paint()
+      ..color = gold
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4);
+    c.drawCircle(const Offset(-6, 0), 13.8, _inkLine(pal, 1.4));
+    // Gold spoon holder (kaşıklık) on the front of the börk
+    final holder = RRect.fromRectAndRadius(const Rect.fromLTWH(2, -4, 7, 8), const Radius.circular(2));
+    c.drawRRect(holder, Paint()..color = gold);
+    c.drawRRect(holder, _inkLine(pal, 1.2));
+    c.drawOval(Rect.fromCenter(center: const Offset(1, 0), width: 5, height: 3.4), Paint()..color = const Color(0xFFCA8A04));
+    _eyes(c, 12.5, gap: 5.4);
+    _moustache(c, 20, _hair, pal);
+  }
+
+  // --- Sultan: big white turban, ruby with a feather plume, black beard ---
+  static void _paintSultanHead(Canvas c, TeamPalette pal) {
+    const cloth = Color(0xFFFFFBEB);
+    const clothShade = Color(0xFFE7DCC0);
+    const gold = Color(0xFFFACC15);
+    // Face and beard at the front
+    c.drawCircle(Offset.zero, 18.5, Paint()..color = _skin);
+    final beard = Path()
+      ..moveTo(14, -10)
+      ..quadraticBezierTo(24, -6, 25, 0)
+      ..quadraticBezierTo(24, 6, 14, 10)
+      ..quadraticBezierTo(18, 0, 14, -10);
+    c.drawPath(beard, Paint()..color = _hair);
+    c.drawPath(beard, _inkLine(pal, 1.2));
+    // Turban: a fat round wrap with folds spiralling around it
+    const tc = Offset(-3, 0);
+    c.drawCircle(tc, 17.5, Paint()..color = clothShade);
+    c.drawCircle(
+      tc,
+      16.5,
+      Paint()
+        ..shader = const RadialGradient(
+          center: Alignment(-0.3, -0.35),
+          colors: [Colors.white, cloth, clothShade],
+          stops: [0.0, 0.55, 1.0],
+        ).createShader(Rect.fromCircle(center: tc, radius: 16.5)),
+    );
+    final fold = Paint()
+      ..color = const Color(0xFFCFC2A0)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    for (int i = 0; i < 4; i++) {
+      final r = 5.0 + i * 3.2;
+      c.drawArc(Rect.fromCircle(center: tc, radius: r), -2.4 + i * 0.6, 2.6, false, fold);
+    }
+    c.drawCircle(tc, 17.5, _inkLine(pal, 1.6));
+    // Feather plume (sorguç) sweeping back over the turban
+    final plume = Path()
+      ..moveTo(9, 0)
+      ..quadraticBezierTo(0, -12, -14, -10)
+      ..quadraticBezierTo(-4, -6, 9, 2)
+      ..close();
+    c.drawPath(plume, Paint()..color = pal.light);
+    c.drawPath(plume, _inkLine(pal, 1.2));
+    // Ruby in a gold setting at the front
+    c.drawCircle(const Offset(10, 0), 4.6, Paint()..color = gold);
+    c.drawCircle(const Offset(10, 0), 4.6, _inkLine(pal, 1.2));
+    c.drawCircle(const Offset(10, 0), 2.6, Paint()..color = const Color(0xFFDC2626));
+    c.drawCircle(const Offset(9.2, -0.9), 0.9, Paint()..color = Colors.white);
+    _eyes(c, 15.5, gap: 5.0);
   }
 
   /// Fixed lighting drawn un-rotated over the body: highlight top-left,

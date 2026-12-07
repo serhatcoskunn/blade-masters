@@ -7,6 +7,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../game/sim.dart';
 import 'compact_snapshot.dart';
 import '../models/blade_catalog.dart';
+import '../models/character_catalog.dart';
 import '../models/bot_config.dart';
 import '../models/game_models.dart';
 import '../models/map_config.dart';
@@ -74,6 +75,7 @@ class NetworkService {
   double _offlineInputDy = 0.0;
   String _offlineName = 'SEN';
   String _offlineBlade = 'steel';
+  String _offlineCharacter = kDefaultCharacterId;
   double _offWaitTimer = 0;
   double _offCountdown = 3;
   double _offMatchTime = kMatchDuration.toDouble();
@@ -102,6 +104,7 @@ class NetworkService {
     required String serverUrl,
     required String playerName,
     required String bladeId,
+    String characterId = kDefaultCharacterId,
     required String mapId,
   }) async {
     disconnect();
@@ -137,7 +140,7 @@ class NetworkService {
     final completer = Completer<bool>();
     void fallback() {
       if (gen != _connectGen || _isOfflinePractice) return;
-      _fallbackToOfflineSimulation(playerName, bladeId, mapId);
+      _fallbackToOfflineSimulation(playerName, bladeId, characterId, mapId);
     }
 
     try {
@@ -153,7 +156,7 @@ class NetworkService {
             _isConnected = true;
             _isOfflinePractice = false;
             onConnected?.call();
-            send('join', {'name': playerName, 'bladeId': bladeId, 'mapId': mapId});
+            send('join', {'name': playerName, 'bladeId': bladeId, 'characterId': characterId, 'mapId': mapId});
             _startPing();
           }
           _handleServerMessage(message);
@@ -393,7 +396,7 @@ class NetworkService {
     return null;
   }
 
-  void _fallbackToOfflineSimulation(String playerName, String bladeId, String mapId) {
+  void _fallbackToOfflineSimulation(String playerName, String bladeId, String characterId, String mapId) {
     disconnect();
     _isOfflinePractice = true;
     _isConnected = true;
@@ -401,6 +404,7 @@ class NetworkService {
     _activeMap = getMapConfigById(mapId);
     _offlineName = playerName.isEmpty ? 'SEN' : playerName;
     _offlineBlade = bladeId;
+    _offlineCharacter = characterId;
     _offlineInputDx = 0;
     _offlineInputDy = 0;
     _offWaitTimer = 2.0;
@@ -424,6 +428,7 @@ class NetworkService {
     final spots = List.of(startSpawns())..shuffle(_random);
     final names = lobbyPlayers.value;
     final blades = kBladeCatalog.map((b) => b.id).toList();
+    final characters = kCharacterCatalog.map((c) => c.id).toList();
     _simPlayers.clear();
     for (int i = 0; i < names.length; i++) {
       final s = spots[i % spots.length];
@@ -440,6 +445,7 @@ class NetworkService {
         speed: isMe ? 245 : BotConfig.moveSpeed,
         isBot: !isMe,
         bladeId: isMe ? _offlineBlade : blades[_random.nextInt(blades.length)],
+        characterId: isMe ? _offlineCharacter : characters[_random.nextInt(characters.length)],
         bladeAngle: angle,
         bladeSpin: angle,
         orbitRadius: isMe ? getBladeSpecById(_offlineBlade).orbitRadius : 48,

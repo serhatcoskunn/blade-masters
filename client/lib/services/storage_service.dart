@@ -6,6 +6,8 @@ class StorageService {
   static const String _keyGold = 'orbitblade_gold';
   static const String _keyEquippedBlade = 'orbitblade_blade';
   static const String _keyOwnedBlades = 'orbitblade_owned_blades';
+  static const String _keyEquippedCharacter = 'orbitblade_character';
+  static const String _keyOwnedCharacters = 'orbitblade_owned_characters';
   static const String _keySelectedMap = 'orbitblade_map';
   static const String _keyServerUrl = 'orbitblade_server_url';
   static const String _keyBotCount = 'orbitblade_bot_count';
@@ -67,6 +69,26 @@ class StorageService {
     if (!list.contains(id)) {
       list.add(id);
       await _prefs.setStringList(_keyOwnedBlades, list);
+    }
+  }
+
+  static String getEquippedCharacter() {
+    return _prefs.getString(_keyEquippedCharacter) ?? 'knight';
+  }
+
+  static Future<void> setEquippedCharacter(String id) async {
+    await _prefs.setString(_keyEquippedCharacter, id);
+  }
+
+  static List<String> getOwnedCharacters() {
+    return _prefs.getStringList(_keyOwnedCharacters) ?? ['knight'];
+  }
+
+  static Future<void> addOwnedCharacter(String id) async {
+    final list = getOwnedCharacters();
+    if (!list.contains(id)) {
+      list.add(id);
+      await _prefs.setStringList(_keyOwnedCharacters, list);
     }
   }
 

@@ -6,7 +6,8 @@
 ///   [t, matchTime, phase, countdown, players, powerUps]
 ///   player:  [id, name, x, y, facing, hp, maxHp, kills, bladeId, bladeState,
 ///             bladeAngle, bladeSpin, bladeX, bladeY, frozenAngle, dmgTimer,
-///             shieldTimer, shieldHits, flags, radius, orbitRadius, speed]
+///             shieldTimer, shieldHits, flags, radius, orbitRadius, speed,
+///             characterId]   (characterId missing on older servers)
 ///            bladeState: 0 orbit, 1 out, 2 return
 ///            flags: 1 alive, 2 inBush, 4 isHidden
 ///   powerUp: [id, x, y, type]  type: 0 DAMAGE, 1 HEAL, 2 SHIELD
@@ -81,6 +82,7 @@ Map<String, dynamic> _player(List p) {
     'radius': p[19],
     'orbitRadius': p[20],
     'speed': p[21],
+    'characterId': p.length > 22 ? p[22] : null,
     'isBot': false,
   };
 }
